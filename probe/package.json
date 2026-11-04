@@ -1,0 +1,17 @@
+{
+  "name": "git-probe",
+  "version": "0.1.0",
+  "description": "Throwaway: does a real git binary run in a Vercel function?",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "dugite": "^3.3.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  }
+}

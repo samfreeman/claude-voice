@@ -1,0 +1,11 @@
+# claude-voice
+
+Remote MCP servers that give Claude voice its hands, on every surface, with no machine behind it.
+
+- **db4cv**: Dropbox, scoped to `/Claude`. Verbatim reads and rev-safe edits. Cloudflare Workers. (Moving here from claude-home.)
+- **gh4cv**: git and GitHub. Real working copies in Dropbox under `/Claude/repos`, plus the GitHub API. Vercel. (Not built yet.)
+- **probe**: a throwaway check of whether a real git binary runs in a Vercel function.
+
+The agreed design is in [docs/design.md](docs/design.md).
+
+Work happens on `dev`. A merge to `main` deploys whichever server it touches.

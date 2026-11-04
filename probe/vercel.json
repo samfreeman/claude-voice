@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/index.ts": {
+      "includeFiles": "node_modules/dugite/git/**",
+      "maxDuration": 120
+    }
+  }
+}
