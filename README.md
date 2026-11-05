@@ -2,7 +2,8 @@
 
 Remote MCP servers that give Claude voice its hands, on every surface, with no machine behind it.
 
-- **db4cv**: Dropbox, scoped to `/Claude`. Verbatim reads and rev-safe edits. Cloudflare Workers. (Moving here from claude-home.)
+- **db4cv**: Dropbox, scoped to `/Claude`. Verbatim reads and rev-safe edits. Cloudflare Workers. Moved here from claude-home's `mcp-servers/dropbox/`.
+- **shared**: plain TypeScript both servers import: the Dropbox client, token refresh, scope.
 - **gh4cv**: git and GitHub. Real working copies in Dropbox under `/Claude/repos`, plus the GitHub API. Vercel. (Not built yet.)
 - **probe**: a throwaway check of whether a real git binary runs in a Vercel function.
 
