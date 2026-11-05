@@ -1,0 +1,20 @@
+{
+  "name": "gh4cv",
+  "version": "0.1.0",
+  "description": "Remote git and GitHub MCP for Claude voice: GitHub API tools and real working copies in Dropbox",
+  "type": "module",
+  "private": true,
+  "author": "Sam Freeman",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

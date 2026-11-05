@@ -59,3 +59,11 @@ export function toBase64(bytes: Uint8Array) {
 		binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
 	return btoa(binary)
 }
+
+export function fromBase64(value: string) {
+	const binary = atob(value.replace(/\s/g, ''))
+	const bytes = new Uint8Array(binary.length)
+	for (let index = 0; index < binary.length; index++)
+		bytes[index] = binary.charCodeAt(index)
+	return bytes
+}
