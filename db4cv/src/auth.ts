@@ -3,8 +3,9 @@ import { DropboxClient, type FetchFn } from '../../shared/dropbox/client'
 import { authorizeUrl, exchangeCode, revokeToken, type DropboxApp } from '../../shared/dropbox/oauth'
 import { cacheAccessToken } from '../../shared/dropbox/token'
 import type { DbxAccount } from '../../shared/dropbox/types'
-import { defaultRedirectHosts, type Env, type Props } from './env'
+import { defaultRedirectHosts, defaultScopeRoot, maxExtractBytes, type Env, type Props } from './env'
 import { kvStore } from './store'
+import { isViewPath, isViewState, viewCallback, viewRequest, type ViewConfig } from './view'
 
 const workerFetch: FetchFn = (input, init) =>
 	fetch(input, init)
@@ -16,6 +17,16 @@ const callbackUrl = (env: Env) =>
 
 const message = (error: unknown) =>
 	error instanceof Error ? error.message : String(error)
+
+const viewConfig = (env: Env): ViewConfig => ({
+	store: kvStore(env.OAUTH_KV),
+	fetchFn: workerFetch,
+	app: app(env),
+	callbackUrl: callbackUrl(env),
+	scopeRoot: env.SCOPE_ROOT || defaultScopeRoot,
+	allowedAccountId: env.ALLOWED_ACCOUNT_ID,
+	maxBytes: maxExtractBytes
+})
 
 async function authorize(request: Request, env: Env) {
 	let authRequest
@@ -34,6 +45,8 @@ async function authorize(request: Request, env: Env) {
 
 async function callback(request: Request, env: Env) {
 	const url = new URL(request.url)
+	if (isViewState(url.searchParams.get('state')))
+		return viewCallback(request, viewConfig(env))
 	const denied = url.searchParams.get('error')
 	if (denied != null)
 		return page(400, 'Dropbox sign-in didn\'t complete', url.searchParams.get('error_description') ?? denied)
@@ -91,6 +104,8 @@ export const authHandler = {
 			return authorize(request, env)
 		if (pathname == '/callback')
 			return callback(request, env)
+		if (isViewPath(pathname))
+			return viewRequest(request, viewConfig(env))
 		if (pathname == '/')
 			return page(200, 'Dropbox MCP', 'A remote MCP server for Dropbox. Add /mcp on this host as a custom connector in Claude.')
 		return new Response('Not found', { status: 404 })
