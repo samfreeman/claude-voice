@@ -7,11 +7,10 @@ export interface ToolContext {
 	deploy?: DeployContext
 }
 
-// What deploy needs: the projects it may deploy to, each with its own project-scoped token,
-// and a fresh Dropbox access token for VÖRHAND to download the folder with.
+// What deploy needs: the team and its deploy token, and a fresh Dropbox access token for VÖRHAND to download the folder with.
 export interface DeployContext {
 	teamId?: string
-	projects: Record<string, { projectId: string, token?: string }>
+	token?: string
 	dropboxToken: () => Promise<string>
 }
 

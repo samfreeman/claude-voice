@@ -1,6 +1,6 @@
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { refreshAccessToken } from '../../shared/dropbox/oauth'
-import { deployProjects, maxRequestBodyBytes, type Env, type Props } from './env'
+import { maxRequestBodyBytes, type Env, type Props } from './env'
 import { VercelClient } from './sandbox-api'
 import { buildServer } from './server'
 import { ToolError } from './tools'
@@ -13,7 +13,7 @@ export const mcpApiHandler = {
 			{ token: env.VERCEL_TOKEN, projectId: env.VERCEL_PROJECT_ID, teamId: env.VERCEL_TEAM_ID })
 		const deploy = {
 			teamId: env.VERCEL_TEAM_ID,
-			projects: deployProjects(env),
+			token: env.DEPLOY_TOKEN || undefined,
 			async dropboxToken() {
 				if (!props?.refreshToken)
 					throw new ToolError('RECONNECT: this sign-in predates deploy and keeps no Dropbox access. Sam: reconnect Vercel for CV in Claude\'s connector settings once, then try again.')

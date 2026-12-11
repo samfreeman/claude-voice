@@ -17,13 +17,15 @@ A remote MCP server that drives VÖRHAND, the `vorhand` Vercel sandbox, for Clau
 | `screenshot` | not destructive | The screen as a PNG image; `wake: false` reports `NOT_RUNNING` instead of waking the sandbox. A screenshot already in flight is waited for (up to about 3 s) instead of failing `busy` |
 | `click`, `type`, `key`, `scroll` | not destructive | Drive the screen; coordinates are fractions of the screen, 0 to 1 |
 | `launch` | not destructive | Open an app on the screen, such as `google-chrome --no-first-run <url>` |
-| `deploy` | not destructive | Publish a POC (a folder under `/Claude` ending in `/.wag/poc`) to production on a listed Vercel project, straight from Dropbox |
+| `deploy` | not destructive | Publish any POC (a folder under `/Claude` ending in `/.wag/poc`) to production on Vercel, straight from Dropbox |
 
 ### deploy
 
-POCs go straight to publish, without GitHub (Sam, 2026-12-11). The Worker moves no files: VÖRHAND downloads the folder as a zip from Dropbox, drops `tests/`, and runs `npx vercel@69 deploy --prod` on it, then deletes the copy. Two secrets go into that one command's environment only, never its command line: a short-lived Dropbox access token, refreshed from the sign-in's refresh token (kept encrypted in the grant), and the project's own deploy token.
+POCs go straight to publish, without GitHub, and deploy reaches every POC under `/Claude` (Sam, 2026-12-11). The Worker moves no files: VÖRHAND downloads the folder as a zip from Dropbox, drops `tests/`, and runs `npx vercel@69 deploy --prod` on it, then deletes the copy. Two secrets go into that one command's environment only, never its command line: a short-lived Dropbox access token, refreshed from the sign-in's refresh token (kept encrypted in the grant), and the deploy token.
 
-Setup per project: add `name=projectId` to `DEPLOY_PROJECTS` in [wrangler.jsonc](wrangler.jsonc), and the project's Vercel token as the secret `DEPLOY_TOKEN_<NAME>` (`DEPLOY_TOKEN_VORWAY` for vorway). Sign-ins from before deploy keep no Dropbox access: reconnect the connector once.
+Which project: a POC linked to one (its own `.vercel/project.json`, as a CC deploy leaves it: VÖROOM's to voroom-poc, website-poc's to vorsann) deploys there, and the link must be in `VERCEL_TEAM_ID`. An unlinked POC deploys to the project named after its folder (VÖRWAY/.wag/poc to vorway), or to `project` if given, created if missing.
+
+Setup: one Vercel token that can deploy in the team, as the Worker's secret `DEPLOY_TOKEN`. Sign-ins from before deploy keep no Dropbox access: reconnect the connector once.
 
 The screen is [screen-relay](https://screen-relay.dev) on VÖRHAND itself: XFCE on a virtual 1280x720 display, streamed to a browser viewer on port 8080. The sandbox needs port 8080 in its Vercel settings (set 2026-12-11, with 4 vCPUs / 8 GB and a 45-minute timeout). The viewer link carries a secret token. Only one owner holds input at a time: while Sam's viewer has control, input from these tools fails with `busy` until he taps **Release control**. Screenshots still work.
 

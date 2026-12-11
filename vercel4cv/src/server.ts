@@ -189,11 +189,12 @@ export function buildServer(ctx: ToolContext) {
 		server,
 		'deploy',
 		'Publish a POC to production on Vercel straight from Dropbox: VÖRHAND downloads the folder, leaves out tests/, and runs Vercel\'s CLI on it. '
-		+ 'Only a folder under /Claude ending in /.wag/poc, and only to a project this server lists. '
-		+ 'Waits up to wait_seconds (default 240); the first deploy also downloads the CLI. The production URL is the last line of stdout.',
+		+ 'Any folder under /Claude ending in /.wag/poc. A POC linked to a project (its own .vercel/project.json) deploys there; '
+		+ 'otherwise the project is named after the POC\'s folder (VÖRWAY/.wag/poc deploys to vorway) and created if missing. '
+		+ 'Waits up to wait_seconds (default 240). The production URL is in stdout.',
 		z.object({
 			folder: z.string().min(1).describe('The POC folder in Dropbox, such as /Claude/VÖRSANN/VÖRWAY/.wag/poc.'),
-			project: z.string().regex(/^[a-z0-9-]+$/).describe('The Vercel project name, such as vorway.'),
+			project: z.string().regex(/^[a-z0-9-]+$/).optional().describe('For a POC with no link: the project name, instead of the folder\'s.'),
 			wait_seconds: waitSeconds
 		}),
 		acts,
