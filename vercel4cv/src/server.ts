@@ -1,6 +1,7 @@
 import { McpServer, type CallToolResult, type ToolAnnotations } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { click, key, launch, screen, screenshot, scroll, typeText } from './desktop'
+import { screenViewHtml, screenViewMeta, screenViewMime, screenViewUri } from './screen-view'
 import { commands, extend, failure, logs, run, status, stop, wake, type ToolContext } from './tools'
 
 export const serverVersion = '0.1.0'
@@ -30,7 +31,8 @@ function register<S extends z.ZodObject>(
 	description: string,
 	schema: S,
 	annotations: ToolAnnotations,
-	runTool: Run<S>) {
+	runTool: Run<S>,
+	_meta?: Record<string, unknown>) {
 	const callback = async (args: z.infer<S>) => {
 		try {
 			return await runTool(args)
@@ -39,8 +41,11 @@ function register<S extends z.ZodObject>(
 			return failure(error)
 		}
 	}
-	server.registerTool(name, { description, inputSchema: schema, annotations }, callback as never)
+	server.registerTool(name, { description, inputSchema: schema, annotations, _meta }, callback as never)
 }
+
+// The screen tool opens the side-panel view; the legacy flat key is for hosts that predate _meta.ui.
+const opensScreenView = { ui: { resourceUri: screenViewUri }, 'ui/resourceUri': screenViewUri }
 
 const waitSeconds = z.number().int().min(1).max(280).optional()
 const maxOutput = z.number().int().min(1000).max(200000).optional()
@@ -119,18 +124,20 @@ export function buildServer(ctx: ToolContext) {
 		server,
 		'screen',
 		'Start the sandbox\'s screen if it isn\'t running (waking the sandbox if needed) and return its state, including the viewer link for Sam. '
+		+ 'In Claude apps that show MCP Apps, it also opens a live view of the screen beside the chat, where Sam can watch and click. '
 		+ 'The first start after a fresh install can take a minute.',
 		z.object({}),
 		acts,
-		() => screen(ctx))
+		() => screen(ctx),
+		opensScreenView)
 
 	register(
 		server,
 		'screenshot',
-		'Take a screenshot of the sandbox\'s screen and return it as a PNG image.',
-		z.object({}),
+		'Take a screenshot of the sandbox\'s screen and return it as a PNG image. Wakes the sandbox first unless wake is false.',
+		z.object({ wake: z.boolean().optional().describe('false: fail with NOT_RUNNING instead of waking a stopped sandbox.') }),
 		readOnly,
-		() => screenshot(ctx))
+		args => screenshot(ctx, args))
 
 	register(
 		server,
@@ -183,6 +190,12 @@ export function buildServer(ctx: ToolContext) {
 		z.object({}),
 		acts,
 		() => stop(ctx))
+
+	server.registerResource(
+		'screen-view',
+		screenViewUri,
+		{ title: 'VÖRHAND screen', description: 'Live view of VÖRHAND\'s screen, for the side panel.', mimeType: screenViewMime },
+		async uri => ({ contents: [{ uri: uri.href, mimeType: screenViewMime, text: screenViewHtml, _meta: screenViewMeta }] }))
 
 	return server
 }

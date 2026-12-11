@@ -1,5 +1,5 @@
 import type { CallToolResult } from '@modelcontextprotocol/server'
-import { exec, json, ToolError, type ToolContext } from './tools'
+import { exec, json, runningSession, ToolError, type ToolContext } from './tools'
 
 // VÖRHAND's screen, through screen-relay (https://screen-relay.dev): a virtual display with XFCE,
 // streamed to a browser viewer on port 8080, and driven from the shell one command at a time.
@@ -51,8 +51,10 @@ export async function screen(ctx: ToolContext) {
 	})
 }
 
-export async function screenshot(ctx: ToolContext): Promise<CallToolResult> {
-	const { found, result } = await shell(ctx, `screen-relay screenshot ${shotPath} --json`)
+// wake: false is for the side panel, which polls: it reports NOT_RUNNING instead of waking a stopped sandbox.
+export async function screenshot(ctx: ToolContext, args: { wake?: boolean } = {}): Promise<CallToolResult> {
+	const found = args.wake == false ? await runningSession(ctx) : await ctx.api.getSandbox(ctx.sandboxName, true)
+	const result = await exec(ctx, found.session.id, `screen-relay screenshot ${shotPath} --json`, undefined, 120)
 	requireSuccess('Screenshot', result)
 	const bytes = await ctx.api.readFile(found.session.id, shotPath)
 	if (bytes == null)

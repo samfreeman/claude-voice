@@ -40,6 +40,25 @@ describe('MCP endpoint', () => {
 		expect(readOnly).toEqual(['commands', 'logs', 'screenshot', 'status'])
 	})
 
+	it('points the screen tool at the side-panel view and serves it as an MCP App', async () => {
+		const h = handler().handler
+		const listed = await call(h, 'tools/list')
+		const screenTool = listed.result.tools.find((t: { name: string }) => t.name == 'screen')
+		expect(screenTool._meta.ui.resourceUri).toBe('ui://vorhand/screen')
+		expect(screenTool._meta['ui/resourceUri']).toBe('ui://vorhand/screen')
+		const read = await call(h, 'resources/read', { uri: 'ui://vorhand/screen' })
+		const content = read.result.contents[0]
+		expect(content.mimeType).toBe('text/html;profile=mcp-app')
+		expect(content.text).toMatch(/^<!DOCTYPE html>/)
+		expect(content.text).toContain('callServerTool({ name: \'screenshot\', arguments: { wake: false } })')
+		expect(content._meta.ui.csp.resourceDomains).toEqual(['https://unpkg.com'])
+		// The view's script must parse: drop its one import and compile the rest as an async body.
+		const script = content.text.split('<script type="module">')[1].split('</script>')[0]
+		const body = script.replace(/^import .*$/m, '')
+		const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
+		expect(() => new AsyncFunction(body)).not.toThrow()
+	})
+
 	it('runs a command over HTTP', async () => {
 		const { fake, handler: h } = handler()
 		fake.nextOutput = { lines: [{ stream: 'stdout', data: 'v22\n' }], exitCode: 0 }

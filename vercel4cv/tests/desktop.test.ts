@@ -50,6 +50,14 @@ describe('screenshot', () => {
 		expect(result.content[0]).toEqual({ type: 'image', data: 'iVBORw==', mimeType: 'image/png' })
 	})
 
+	it('with wake false, reports NOT_RUNNING and leaves a stopped sandbox stopped', async () => {
+		const { fake, ctx } = setup()
+		fake.sessionStatus = 'stopped'
+		await expect(screenshot(ctx, { wake: false })).rejects.toThrow(/NOT_RUNNING/)
+		expect(fake.sessionStatus).toBe('stopped')
+		expect(scripts(fake)).toEqual([])
+	})
+
 	it('reports screen-relay\'s failure plainly', async () => {
 		const { fake, ctx } = setup()
 		fake.nextOutput = { lines: [{ stream: 'stderr', data: 'not_running: start it with screen-relay up' }], exitCode: 1 }

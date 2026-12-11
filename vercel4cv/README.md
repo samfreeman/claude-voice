@@ -13,12 +13,16 @@ A remote MCP server that drives VÖRHAND, the `vorhand` Vercel sandbox, for Clau
 | `logs` | read-only | Read a command's output and whether it has finished |
 | `commands` | read-only | List a session's commands with exit codes |
 | `stop` | not destructive | Stop the running session; files are kept in the snapshot |
-| `screen` | not destructive | Start VÖRHAND's screen if it isn't running and return the viewer link for Sam's browser |
-| `screenshot` | read-only | The screen as a PNG image |
+| `screen` | not destructive | Start VÖRHAND's screen if it isn't running, return the viewer link for Sam's browser, and open the live view beside the chat |
+| `screenshot` | read-only | The screen as a PNG image; `wake: false` reports `NOT_RUNNING` instead of waking the sandbox |
 | `click`, `type`, `key`, `scroll` | not destructive | Drive the screen; coordinates are fractions of the screen, 0 to 1 |
 | `launch` | not destructive | Open an app on the screen, such as `google-chrome --no-first-run <url>` |
 
 The screen is [screen-relay](https://screen-relay.dev) on VÖRHAND itself: XFCE on a virtual 1280x720 display, streamed to a browser viewer on port 8080. The sandbox needs port 8080 in its Vercel settings (set 2026-12-11, with 4 vCPUs / 8 GB and a 45-minute timeout). The viewer link carries a secret token. Only one owner holds input at a time: while Sam's viewer has control, input from these tools fails with `busy` until he taps **Release control**. Screenshots still work.
+
+### The live view beside the chat
+
+`screen` carries an [MCP App](https://modelcontextprotocol.io/extensions/apps) view, `ui://vorhand/screen` ([src/screen-view.ts](src/screen-view.ts)), which Claude shows in the side panel. screen-relay's own viewer can't be framed (it sends `X-Frame-Options: DENY`), so the view polls `screenshot` through Claude about once a second and turns a click on the picture into a `click` call. It polls with `wake: false`, so an open panel never wakes a stopped sandbox, and it pauses while hidden. It loads one outside file, the MCP Apps library from unpkg. Claude caches a connector's tools per conversation: the view appears in a new conversation or call, not one already open.
 
 **No tool is labelled destructive, `run` included** (Sam, 2026-12-11). That means voice runs any command without asking. The limits are the token's scope (one Vercel project) and who can sign in (Sam's Dropbox account only).
 

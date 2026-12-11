@@ -53,7 +53,7 @@ export async function wake(ctx: ToolContext, args: { extend_minutes?: number }) 
 	return json(describe(found))
 }
 
-async function runningSession(ctx: ToolContext) {
+export async function runningSession(ctx: ToolContext) {
 	const found = await ctx.api.getSandbox(ctx.sandboxName, false)
 	if (found.session.status != 'running')
 		throw new ToolError(`NOT_RUNNING: ${ctx.sandboxName}'s session ${found.session.id} is ${found.session.status}. Call wake first.`)
