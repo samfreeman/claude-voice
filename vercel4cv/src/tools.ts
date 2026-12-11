@@ -1,10 +1,9 @@
 import type { CallToolResult } from '@modelcontextprotocol/server'
-import { VercelError, type Command, type SandboxAndSession, type VercelClient } from './sandbox-api'
+import { VercelError, type Command, type CommandRequest, type SandboxAndSession, type VercelClient } from './sandbox-api'
 
 export interface ToolContext {
 	api: VercelClient
 	sandboxName: string
-	sleep?: (ms: number) => Promise<void>
 }
 
 export class ToolError extends Error {}
@@ -25,9 +24,6 @@ export const failure = (error: unknown): CallToolResult => ({
 	isError: true,
 	content: [{ type: 'text', text: errorMessage(error) }]
 })
-
-const defaultSleep = (ms: number) =>
-	new Promise<void>(resolve => setTimeout(resolve, ms))
 
 function describe(found: SandboxAndSession, now = Date.now()) {
 	const session = found.session
@@ -109,51 +105,70 @@ function collector(maxChars: number) {
 	}
 }
 
-// Reads a command's output until it finishes or waitMs passes. Stopping early never stops the command.
-async function gather(ctx: ToolContext, sessionId: string, commandId: string, waitMs: number, maxChars: number) {
-	const output = collector(maxChars)
+// Runs work with a signal that aborts after ms. An abort ends the work quietly: aborted reads never stop a command.
+async function within<T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
 	const controller = new AbortController()
-	const timer = setTimeout(() => controller.abort(), waitMs)
-	let ended = false
+	const timer = setTimeout(() => controller.abort(), ms)
 	try {
-		for await (const line of ctx.api.logs(sessionId, commandId, controller.signal))
-			output.add(line.stream, line.data)
-		ended = !controller.signal.aborted
+		return await work(controller.signal)
 	}
 	catch (error) {
-		if (!controller.signal.aborted)
-			throw error
+		if (controller.signal.aborted)
+			return undefined
+		throw error
 	}
 	finally {
 		clearTimeout(timer)
 	}
-	return { ended, output: output.result() }
 }
 
-// The logs stream can end a moment before the exit code is recorded.
-async function finalCommand(ctx: ToolContext, sessionId: string, commandId: string) {
-	const sleep = ctx.sleep ?? defaultSleep
-	let command: Command = (await ctx.api.getCommand(sessionId, commandId)).command
-	for (let attempt = 0; command.exitCode == null && attempt < 5; attempt++) {
-		await sleep(300)
-		command = (await ctx.api.getCommand(sessionId, commandId)).command
-	}
-	return command
+// Waits up to ms for a command to finish. A waiting read is also what makes Vercel record the exit code.
+async function awaitCommand(ctx: ToolContext, sessionId: string, commandId: string, ms: number): Promise<Command> {
+	const finished = await within(ms, signal => ctx.api.getCommand(sessionId, commandId, { wait: true, signal }))
+	return (finished ?? await ctx.api.getCommand(sessionId, commandId)).command
 }
 
-async function report(ctx: ToolContext, sessionId: string, commandId: string, waitSeconds: number, maxChars: number) {
-	const { ended, output } = await gather(ctx, sessionId, commandId, waitSeconds * 1000, maxChars)
-	const command = ended
-		? await finalCommand(ctx, sessionId, commandId)
-		: (await ctx.api.getCommand(sessionId, commandId)).command
-	const finished = command.exitCode != null
+interface Execution {
+	command: Command
+	output: Output
+}
+
+// Starts a command and reads its output until it finishes or waitMs passes.
+async function execute(ctx: ToolContext, sessionId: string, request: CommandRequest, waitMs: number, maxChars: number): Promise<Execution> {
+	const deadline = Date.now() + waitMs
+	const output = collector(maxChars)
+	let started: Command | undefined
+	let finished: Command | undefined
+	const completed = await within(waitMs, async signal => {
+		for await (const event of ctx.api.runCommand(sessionId, request, signal)) {
+			if (event.type == 'started')
+				started = event.command
+			else if (event.type == 'finished')
+				finished = event.command
+			else
+				output.add(event.stream, event.data)
+		}
+		return true
+	})
+	if (started == undefined)
+		throw new ToolError(`NOT_STARTED: no command id came back from Vercel within ${Math.round(waitMs / 1000)}s.`)
+	// Out of time: report where it stands. Stream over without the final record (a dropped connection): ask for the result.
+	const command = finished
+		?? (completed
+			? await awaitCommand(ctx, sessionId, started.id, Math.max(1000, deadline - Date.now()))
+			: (await ctx.api.getCommand(sessionId, started.id)).command)
+	return { command, output: output.result() }
+}
+
+function report(sessionId: string, run: Execution, waitSeconds: number) {
+	const finished = run.command.exitCode != null
 	return json({
 		finished,
-		exit_code: command.exitCode,
-		duration_ms: command.durationMs,
-		command_id: command.id,
+		exit_code: run.command.exitCode,
+		duration_ms: run.command.durationMs,
+		command_id: run.command.id,
 		session_id: sessionId,
-		...output,
+		...run.output,
 		note: finished
 			? undefined
 			: `Still running after ${waitSeconds}s. Call logs with this command_id and session_id for the rest; the output above is what it printed so far.`
@@ -162,26 +177,33 @@ async function report(ctx: ToolContext, sessionId: string, commandId: string, wa
 
 // Runs a script with bash -lc in a session and waits for it, for tools built on shell commands.
 export async function exec(ctx: ToolContext, sessionId: string, script: string, env: Record<string, string> | undefined, waitSeconds: number) {
-	const started = await ctx.api.startCommand(sessionId, { command: 'bash', args: ['-lc', script], env })
-	const { ended, output } = await gather(ctx, sessionId, started.command.id, waitSeconds * 1000, 20000)
-	const command = ended
-		? await finalCommand(ctx, sessionId, started.command.id)
-		: (await ctx.api.getCommand(sessionId, started.command.id)).command
+	const { command, output } = await execute(ctx, sessionId, { command: 'bash', args: ['-lc', script], env }, waitSeconds * 1000, 20000)
 	return { exitCode: command.exitCode, stdout: output.stdout, stderr: output.stderr }
 }
 
 export async function run(ctx: ToolContext, args: { command: string, cwd?: string, sudo?: boolean, env?: Record<string, string>, wait_seconds?: number, max_output_chars?: number }) {
 	const found = await ctx.api.getSandbox(ctx.sandboxName, true)
-	const sessionId = found.session.id
-	const started = await ctx.api.startCommand(
-		sessionId,
-		{ command: 'bash', args: ['-lc', args.command], cwd: args.cwd, env: args.env, sudo: args.sudo })
-	return report(ctx, sessionId, started.command.id, args.wait_seconds ?? 50, args.max_output_chars ?? 60000)
+	const waitSeconds = args.wait_seconds ?? 50
+	const execution = await execute(
+		ctx,
+		found.session.id,
+		{ command: 'bash', args: ['-lc', args.command], cwd: args.cwd, env: args.env, sudo: args.sudo },
+		waitSeconds * 1000,
+		args.max_output_chars ?? 60000)
+	return report(found.session.id, execution, waitSeconds)
 }
 
 export async function logs(ctx: ToolContext, args: { command_id: string, session_id?: string, wait_seconds?: number, max_output_chars?: number }) {
 	const sessionId = args.session_id ?? (await ctx.api.getSandbox(ctx.sandboxName, false)).session.id
-	return report(ctx, sessionId, args.command_id, args.wait_seconds ?? 20, args.max_output_chars ?? 60000)
+	const waitSeconds = args.wait_seconds ?? 20
+	const command = await awaitCommand(ctx, sessionId, args.command_id, waitSeconds * 1000)
+	// A finished command's log stream ends on its own; a running one's stays open, so read only what's there now.
+	const output = collector(args.max_output_chars ?? 60000)
+	await within(command.exitCode == null ? 3000 : 15000, async signal => {
+		for await (const line of ctx.api.logs(sessionId, args.command_id, signal))
+			output.add(line.stream, line.data)
+	})
+	return report(sessionId, { command, output: output.result() }, waitSeconds)
 }
 
 export async function commands(ctx: ToolContext, args: { session_id?: string }) {

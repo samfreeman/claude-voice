@@ -37,8 +37,11 @@ export async function screen(ctx: ToolContext) {
 	const route = found.routes.find(r => r.port == viewerPort)
 	if (route == undefined)
 		throw new ToolError(`NO_VIEWER_PORT: ${ctx.sandboxName} doesn't expose port ${viewerPort}. Its ports have to include ${viewerPort} in its Vercel settings.`)
+	// After a wake, status still succeeds but reports the snapshot's session as running: false, so check running.
 	// status --json names the token file but not the link, so the link is built from it either way.
-	const script = 'screen-relay status --json > /dev/null 2>&1 || screen-relay up -d --yes --bind 0.0.0.0 --public "$VIEWER_URL" --json > /dev/null || exit 1\n'
+	const script = 'if ! screen-relay status --json 2>/dev/null | node -e \'const s = JSON.parse(require("fs").readFileSync(0, "utf8")).session; process.exit(s && s.running ? 0 : 1)\'; then\n'
+		+ '\tscreen-relay up -d --yes --bind 0.0.0.0 --public "$VIEWER_URL" --json > /dev/null || exit 1\n'
+		+ 'fi\n'
 		+ 'screen-relay status --json | node -e \'const fs = require("fs"); const s = JSON.parse(fs.readFileSync(0, "utf8")).session; '
 		+ 'console.log(JSON.stringify({ viewer: s.url + "/#token=" + fs.readFileSync(s.tokenFile, "utf8").trim(), resolution: s.resolution, state: s.state }))\''
 	const result = requireSuccess('Starting the screen', await exec(ctx, found.session.id, script, { VIEWER_URL: route.url }, 280))

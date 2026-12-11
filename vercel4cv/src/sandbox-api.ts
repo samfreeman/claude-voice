@@ -122,14 +122,35 @@ export class VercelClient {
 			{ method: 'POST' })
 	}
 
-	startCommand(sessionId: string, command: { command: string, args: string[], cwd?: string, env?: Record<string, string>, sudo?: boolean }) {
-		return this.json<{ command: Command }>(
+	// Runs a command in wait mode, as @vercel/sandbox does: Vercel streams the started command, its output,
+	// then the command again with its exit code. A command's exit code is only recorded by a waiting read:
+	// started without one, a plain read of it reports exitCode null forever (seen on the real API, 2026-12-11).
+	// signal stops reading early; the command keeps running.
+	async *runCommand(sessionId: string, command: CommandRequest, signal?: AbortSignal): AsyncGenerator<CommandEvent> {
+		const response = await this.send(
 			`/v2/sandboxes/sessions/${sessionId}/cmd`,
-			{ method: 'POST', body: JSON.stringify(command) })
+			{ method: 'POST', body: JSON.stringify({ ...command, wait: true, logs: true }), signal })
+		if (response.body == null)
+			throw new VercelError(`POST /v2/sandboxes/sessions/${sessionId}/cmd`, response.status, 'no response body')
+		let started = false
+		for await (const record of jsonLines(response.body, signal)) {
+			const value = record as { command?: Command, stream?: string, data?: unknown }
+			if (value.command != undefined) {
+				yield started
+					? { type: 'finished', command: value.command }
+					: { type: 'started', command: value.command }
+				started = true
+			}
+			else
+				yield* logLine(value)
+		}
 	}
 
-	getCommand(sessionId: string, commandId: string) {
-		return this.json<{ command: Command }>(`/v2/sandboxes/sessions/${sessionId}/cmd/${commandId}`)
+	// wait: block until the command finishes (or signal aborts the read).
+	getCommand(sessionId: string, commandId: string, options?: { wait?: boolean, signal?: AbortSignal }) {
+		return this.json<{ command: Command }>(
+			`/v2/sandboxes/sessions/${sessionId}/cmd/${commandId}`,
+			{ query: { wait: options?.wait ? 'true' : undefined }, signal: options?.signal })
 	}
 
 	listCommands(sessionId: string) {
@@ -161,23 +182,43 @@ export class VercelClient {
 		const response = await this.send(`/v2/sandboxes/sessions/${sessionId}/cmd/${commandId}/logs`, { signal })
 		if (response.body == null)
 			return
-		for await (const record of jsonLines(response.body, signal)) {
-			const line = record as { stream: string, data: unknown }
-			if (line.stream == 'error') {
-				const error = line.data as { code?: string, message?: string }
-				throw new VercelError('logs stream', 0, `${error.code ?? 'error'}: ${error.message ?? ''}`)
-			}
-			if (line.stream == 'stdout' || line.stream == 'stderr')
-				yield { stream: line.stream, data: String(line.data) }
-		}
+		for await (const record of jsonLines(response.body, signal))
+			for (const event of logLine(record as { stream?: string, data?: unknown }))
+				yield { stream: event.stream, data: event.data }
 	}
 }
 
+export interface CommandRequest {
+	command: string
+	args: string[]
+	cwd?: string
+	env?: Record<string, string>
+	sudo?: boolean
+}
+
+export type CommandEvent =
+	| { type: 'started', command: Command }
+	| { type: 'finished', command: Command }
+	| { type: 'log', stream: 'stdout' | 'stderr', data: string }
+
+function* logLine(line: { stream?: string, data?: unknown }): Generator<{ type: 'log', stream: 'stdout' | 'stderr', data: string }> {
+	if (line.stream == 'error') {
+		const error = line.data as { code?: string, message?: string }
+		throw new VercelError('command stream', 0, `${error.code ?? 'error'}: ${error.message ?? ''}`)
+	}
+	if (line.stream == 'stdout' || line.stream == 'stderr')
+		yield { type: 'log', stream: line.stream, data: String(line.data) }
+}
+
+// Keeps Vercel's whole error, so flags like invalidToken name themselves.
 function errorDetail(text: string) {
 	try {
-		const body = JSON.parse(text) as { error?: { code?: string, message?: string } }
-		if (body.error != null)
-			return [body.error.code, body.error.message].filter(Boolean).join(': ')
+		const body = JSON.parse(text) as { error?: Record<string, unknown> & { code?: string, message?: string } }
+		if (body.error != null) {
+			const { code, message, ...rest } = body.error
+			const extra = Object.keys(rest).length == 0 ? '' : ` ${JSON.stringify(rest)}`
+			return [code, message].filter(Boolean).join(': ') + extra
+		}
 	}
 	catch {
 	}

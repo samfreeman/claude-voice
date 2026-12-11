@@ -8,8 +8,7 @@ function setup(token = 'test-token') {
 	const fake = new FakeVercel()
 	const ctx: ToolContext = {
 		api: new VercelClient(fake.fetch, { token, projectId: 'prj_x', teamId: 'team_x', baseUrl: 'https://api.vercel.test' }),
-		sandboxName: 'vorhand',
-		sleep: async () => {}
+		sandboxName: 'vorhand'
 	}
 	return { fake, ctx }
 }
@@ -86,7 +85,16 @@ describe('run', () => {
 
 	it('reports Vercel\'s refusal plainly', async () => {
 		const { ctx } = setup('wrong-token')
-		await expect(run(ctx, { command: 'ls' })).rejects.toThrow(/Vercel rejected GET \/v2\/sandboxes\/vorhand \(403\): forbidden: bad token/)
+		await expect(run(ctx, { command: 'ls' })).rejects.toThrow('Vercel rejected GET /v2/sandboxes/vorhand (403): forbidden: Not authorized {"invalidToken":true}')
+	})
+
+	it('runs in wait mode, so Vercel records the exit code (a plain start never gets one)', async () => {
+		const { fake, ctx } = setup()
+		fake.nextOutput = { lines: [{ stream: 'stdout', data: '4\n' }], exitCode: 0 }
+		const result = body(await run(ctx, { command: 'nproc; free -g', wait_seconds: 20 }))
+		expect(result).toMatchObject({ finished: true, exit_code: 0, stdout: '4\n' })
+		const started = fake.requests.find(r => r.method == 'POST' && r.url.pathname.endsWith('/cmd'))
+		expect(started?.body).toMatchObject({ wait: true, logs: true })
 	})
 })
 
@@ -100,6 +108,14 @@ describe('logs and commands', () => {
 		const listed = body(await commands(ctx, {}))
 		expect(listed.commands[0]).toMatchObject({ command_id: ran.command_id, command: 'echo hi', exit_code: 0 })
 	})
+
+	it('reports a command still running, with what it has printed, once the wait runs out', async () => {
+		const { fake, ctx } = setup()
+		fake.nextOutput = { lines: [{ stream: 'stdout', data: 'step 1\n' }], exitCode: null, hangs: true }
+		const ran = body(await run(ctx, { command: 'npm run build', wait_seconds: 1 }))
+		const read = body(await logs(ctx, { command_id: ran.command_id, wait_seconds: 1 }))
+		expect(read).toMatchObject({ finished: false, exit_code: null, stdout: 'step 1\n' })
+	}, 10000)
 })
 
 describe('stop', () => {

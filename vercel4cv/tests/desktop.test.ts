@@ -9,8 +9,7 @@ function setup() {
 	const fake = new FakeVercel()
 	const ctx: ToolContext = {
 		api: new VercelClient(fake.fetch, { token: 'test-token', projectId: 'prj_x', baseUrl: 'https://api.vercel.test' }),
-		sandboxName: 'vorhand',
-		sleep: async () => {}
+		sandboxName: 'vorhand'
 	}
 	return { fake, ctx }
 }
@@ -31,7 +30,8 @@ describe('screen', () => {
 		expect(result.viewer).toBe('https://sb-viewer.vercel.run/#token=abc')
 		expect(result.note).toMatch(/Release control/)
 		const [sent] = scripts(fake)
-		expect(sent.args[1]).toContain('screen-relay status --json > /dev/null 2>&1 || screen-relay up -d --yes --bind 0.0.0.0 --public "$VIEWER_URL"')
+		expect(sent.args[1]).toContain('process.exit(s && s.running ? 0 : 1)')
+		expect(sent.args[1]).toContain('screen-relay up -d --yes --bind 0.0.0.0 --public "$VIEWER_URL"')
 		expect(sent.env).toEqual({ VIEWER_URL: 'https://sb-viewer.vercel.run' })
 	})
 

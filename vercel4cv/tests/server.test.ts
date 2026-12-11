@@ -24,7 +24,7 @@ async function call(handler: ReturnType<typeof createMcpHandler>, method: string
 function handler() {
 	const fake = new FakeVercel()
 	const api = new VercelClient(fake.fetch, { token: 'test-token', projectId: 'prj_x', baseUrl: 'https://api.vercel.test' })
-	return { fake, handler: createMcpHandler(() => buildServer({ api, sandboxName: 'vorhand', sleep: async () => {} })) }
+	return { fake, handler: createMcpHandler(() => buildServer({ api, sandboxName: 'vorhand' })) }
 }
 
 describe('MCP endpoint', () => {

@@ -8,6 +8,10 @@
   "kv_namespaces": [
     { "binding": "OAUTH_KV", "id": "65af5175a28f40f387a40b88bd98775e" }
   ],
+  // The keys (DROPBOX_APP_KEY, DROPBOX_APP_SECRET, ALLOWED_ACCOUNT_ID, VERCEL_TOKEN) were added in the dashboard as
+  // plain variables (2026-12-11). Without keep_vars a deploy would replace them with the vars below and wipe them.
+  // Moving them to secrets (`npx wrangler secret put`) is better; until then this keeps them.
+  "keep_vars": true,
   "vars": {
     "PUBLIC_URL": "https://vercel-mcp.samfreeman55.workers.dev",
     "ALLOWED_REDIRECT_HOSTS": "claude.ai,claude.com",
