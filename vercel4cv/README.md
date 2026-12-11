@@ -13,6 +13,12 @@ A remote MCP server that drives VÖRHAND, the `vorhand` Vercel sandbox, for Clau
 | `logs` | read-only | Read a command's output and whether it has finished |
 | `commands` | read-only | List a session's commands with exit codes |
 | `stop` | not destructive | Stop the running session; files are kept in the snapshot |
+| `screen` | not destructive | Start VÖRHAND's screen if it isn't running and return the viewer link for Sam's browser |
+| `screenshot` | read-only | The screen as a PNG image |
+| `click`, `type`, `key`, `scroll` | not destructive | Drive the screen; coordinates are fractions of the screen, 0 to 1 |
+| `launch` | not destructive | Open an app on the screen, such as `google-chrome --no-first-run <url>` |
+
+The screen is [screen-relay](https://screen-relay.dev) on VÖRHAND itself: XFCE on a virtual 1280x720 display, streamed to a browser viewer on port 8080. The sandbox needs port 8080 in its Vercel settings (set 2026-12-11, with 4 vCPUs / 8 GB and a 45-minute timeout). The viewer link carries a secret token. Only one owner holds input at a time: while Sam's viewer has control, input from these tools fails with `busy` until he taps **Release control**. Screenshots still work.
 
 **No tool is labelled destructive, `run` included** (Sam, 2026-12-11). That means voice runs any command without asking. The limits are the token's scope (one Vercel project) and who can sign in (Sam's Dropbox account only).
 

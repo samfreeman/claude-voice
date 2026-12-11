@@ -1,5 +1,6 @@
 import { McpServer, type CallToolResult, type ToolAnnotations } from '@modelcontextprotocol/server'
 import * as z from 'zod'
+import { click, key, launch, screen, screenshot, scroll, typeText } from './desktop'
 import { commands, extend, failure, logs, run, status, stop, wake, type ToolContext } from './tools'
 
 export const serverVersion = '0.1.0'
@@ -11,6 +12,8 @@ Use this server for VÖRHAND instead of Vercel's own connector: these tools don'
 run wakes the sandbox if it's stopped, runs the command with bash -lc, waits up to wait_seconds (default 50) and returns stdout, stderr and the exit code. If the command is still running then, it returns what it printed so far plus command_id and session_id: call logs with those to keep reading. Long output keeps its last max_output_chars of each stream.
 
 The free plan stops a session 45 minutes after it starts at most. Waking resumes from the last snapshot; files come back, running processes don't. Stop the sandbox when the work is done.
+
+The sandbox has a screen (screen-relay: XFCE on a virtual 1280x720 display). screen starts it and returns the viewer link for Sam's browser; launch opens an app on it (for example google-chrome --no-first-run URL); screenshot shows it; click, type, key and scroll drive it. Coordinates are fractions of the screen from 0 to 1, measured from the top-left, not pixels. Input succeeding means it was applied, not that the app reacted: take a screenshot to check. While Sam's viewer holds control, input fails with busy until he taps Release control; screenshots still work.
 
 Failures are reported plainly and never retried or worked around.`
 
@@ -106,6 +109,72 @@ export function buildServer(ctx: ToolContext) {
 		z.object({ session_id: z.string().min(1).optional() }),
 		readOnly,
 		args => commands(ctx, args))
+
+	const point = {
+		x: z.number().min(0).max(1).describe('Fraction of the screen width from the left, 0 to 1.'),
+		y: z.number().min(0).max(1).describe('Fraction of the screen height from the top, 0 to 1.')
+	}
+
+	register(
+		server,
+		'screen',
+		'Start the sandbox\'s screen if it isn\'t running (waking the sandbox if needed) and return its state, including the viewer link for Sam. '
+		+ 'The first start after a fresh install can take a minute.',
+		z.object({}),
+		acts,
+		() => screen(ctx))
+
+	register(
+		server,
+		'screenshot',
+		'Take a screenshot of the sandbox\'s screen and return it as a PNG image.',
+		z.object({}),
+		readOnly,
+		() => screenshot(ctx))
+
+	register(
+		server,
+		'click',
+		'Click at a point on the screen. count 2 double-clicks.',
+		z.object({
+			...point,
+			button: z.enum(['left', 'middle', 'right']).optional(),
+			count: z.number().int().min(1).max(3).optional()
+		}),
+		acts,
+		args => click(ctx, args))
+
+	register(
+		server,
+		'type',
+		'Type text into the focused window, exactly as given.',
+		z.object({ text: z.string().min(1) }),
+		acts,
+		args => typeText(ctx, args))
+
+	register(
+		server,
+		'key',
+		'Press keys or key combinations in order, such as ["ctrl+l"], ["Enter"], ["alt+Tab"], ["F5"].',
+		z.object({ keys: z.array(z.string().min(1)).min(1).max(20) }),
+		acts,
+		args => key(ctx, args))
+
+	register(
+		server,
+		'scroll',
+		'Scroll at a point on the screen by wheel notches: positive dy scrolls down, positive dx scrolls right.',
+		z.object({ ...point, dy: z.number().int().optional(), dx: z.number().int().optional() }),
+		acts,
+		args => scroll(ctx, args))
+
+	register(
+		server,
+		'launch',
+		'Open an app on the screen, such as google-chrome --no-first-run https://example.com. Returns once it has started.',
+		z.object({ command: z.string().min(1) }),
+		acts,
+		args => launch(ctx, args))
 
 	register(
 		server,

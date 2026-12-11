@@ -136,6 +136,24 @@ export class VercelClient {
 		return this.json<{ commands: Command[] }>(`/v2/sandboxes/sessions/${sessionId}/cmd`)
 	}
 
+	// Reads a file from the sandbox as bytes; null when it doesn't exist.
+	async readFile(sessionId: string, path: string) {
+		const response = await this.fetchFn(
+			this.url(`/v2/sandboxes/sessions/${sessionId}/fs/read`),
+			{
+				method: 'POST',
+				headers: { Authorization: `Bearer ${this.config.token}`, 'Content-Type': 'application/json' },
+				body: JSON.stringify({ path })
+			})
+		if (response.status == 404)
+			return null
+		if (!response.ok) {
+			const text = await response.text().catch(() => '')
+			throw new VercelError(`POST /v2/sandboxes/sessions/${sessionId}/fs/read`, response.status, errorDetail(text) || response.statusText)
+		}
+		return new Uint8Array(await response.arrayBuffer())
+	}
+
 	// Streams a command's output. The stream ends when the command finishes,
 	// so a read that reaches the end has every line. signal stops reading early;
 	// it doesn't stop the command.

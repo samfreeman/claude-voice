@@ -160,6 +160,16 @@ async function report(ctx: ToolContext, sessionId: string, commandId: string, wa
 	})
 }
 
+// Runs a script with bash -lc in a session and waits for it, for tools built on shell commands.
+export async function exec(ctx: ToolContext, sessionId: string, script: string, env: Record<string, string> | undefined, waitSeconds: number) {
+	const started = await ctx.api.startCommand(sessionId, { command: 'bash', args: ['-lc', script], env })
+	const { ended, output } = await gather(ctx, sessionId, started.command.id, waitSeconds * 1000, 20000)
+	const command = ended
+		? await finalCommand(ctx, sessionId, started.command.id)
+		: (await ctx.api.getCommand(sessionId, started.command.id)).command
+	return { exitCode: command.exitCode, stdout: output.stdout, stderr: output.stderr }
+}
+
 export async function run(ctx: ToolContext, args: { command: string, cwd?: string, sudo?: boolean, env?: Record<string, string>, wait_seconds?: number, max_output_chars?: number }) {
 	const found = await ctx.api.getSandbox(ctx.sandboxName, true)
 	const sessionId = found.session.id

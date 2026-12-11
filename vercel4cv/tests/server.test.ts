@@ -31,11 +31,13 @@ describe('MCP endpoint', () => {
 	it('advertises exactly the expected tools, none labelled destructive', async () => {
 		const listed = await call(handler().handler, 'tools/list')
 		const tools = listed.result.tools as { name: string, annotations: { destructiveHint?: boolean, readOnlyHint?: boolean } }[]
-		expect(tools.map(t => t.name).sort()).toEqual(['commands', 'extend', 'logs', 'run', 'status', 'stop', 'wake'])
+		expect(tools.map(t => t.name).sort()).toEqual([
+			'click', 'commands', 'extend', 'key', 'launch', 'logs', 'run', 'screen', 'screenshot', 'scroll', 'status', 'stop', 'type', 'wake'
+		])
 		for (const tool of tools)
 			expect(tool.annotations.destructiveHint, tool.name).toBe(false)
 		const readOnly = tools.filter(t => t.annotations.readOnlyHint).map(t => t.name).sort()
-		expect(readOnly).toEqual(['commands', 'logs', 'status'])
+		expect(readOnly).toEqual(['commands', 'logs', 'screenshot', 'status'])
 	})
 
 	it('runs a command over HTTP', async () => {

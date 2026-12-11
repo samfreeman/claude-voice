@@ -23,11 +23,14 @@ export class FakeVercel {
 		}
 	}
 
+	files = new Map<string, Uint8Array>()
+	routes = [{ url: 'https://sb-viewer.vercel.run', subdomain: 'sb-viewer', port: 8080 }]
+
 	private sandboxBody(resumed?: boolean) {
 		return {
 			sandbox: { name: 'vorhand', status: this.sessionStatus, currentSessionId: this.sessionId, persistent: true },
 			session: this.session(),
-			routes: [],
+			routes: this.routes,
 			resumed
 		}
 	}
@@ -56,6 +59,12 @@ export class FakeVercel {
 		if (rest == '/extend-timeout') {
 			this.timeout += (body as { duration: number }).duration
 			return Response.json({ session: this.session() })
+		}
+		if (rest == '/fs/read') {
+			const file = this.files.get((body as { path: string }).path)
+			return file == undefined
+				? Response.json({ error: { code: 'not_found', message: 'no such file' } }, { status: 404 })
+				: new Response(file, { headers: { 'Content-Type': 'application/octet-stream' } })
 		}
 		if (rest == '/stop') {
 			this.sessionStatus = 'stopped'
