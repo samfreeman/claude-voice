@@ -64,7 +64,7 @@ End to end on one machine, with a real agent and no sign-in: `npx wrangler dev -
 
 **Nothing goes live until it's pushed to GitHub**, and only on Sam's say-so. Deploy from a clean tree level with `origin`.
 
-1. Make the KV namespace (`npx wrangler kv namespace create HANDS_MCP_OAUTH_KV`) and put its id in `wrangler.jsonc`.
+1. The KV namespace exists: `HANDS_MCP_OAUTH_KV`, its id in `wrangler.jsonc` (made 2026-12-11).
 2. In the Dropbox app db4cv uses (https://www.dropbox.com/developers/apps), add the redirect URI `https://hands-mcp.samfreeman55.workers.dev/callback`.
 3. Set the secrets with `npx wrangler secret put`: `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `ALLOWED_ACCOUNT_ID` (the same `dbid:` as db4cv), and `ENROLL_KEY`. Put the same `ENROLL_KEY` in `~/Dropbox/.vorhand-enroll-key`.
 4. Deploy: `npx wrangler deploy`.

@@ -6,7 +6,7 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   // Its own namespace, titled HANDS_MCP_OAUTH_KV in Cloudflare.
   "kv_namespaces": [
-    { "binding": "OAUTH_KV", "id": "REPLACE_WITH_KV_ID" }
+    { "binding": "OAUTH_KV", "id": "ef7064f6154f4b4db782e99e1d1e579f" }
   ],
   "durable_objects": {
     "bindings": [{ "name": "HUB", "class_name": "HubObject" }]
