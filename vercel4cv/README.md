@@ -49,7 +49,7 @@ npm run typecheck
 
 **Nothing goes live until it's pushed to GitHub**, and only on Sam's say-so. Deploy from a clean tree level with `origin`.
 
-1. Create the KV namespace: `npx wrangler kv namespace create OAUTH_KV`. Put its id in `wrangler.jsonc`, commit and push.
+1. The KV namespace exists: `VERCEL_MCP_OAUTH_KV`, its id in `wrangler.jsonc` (made 2026-12-11).
 2. Make a Vercel token scoped to the vorhand project: `vercel tokens create "vercel-mcp" --project prj_2TS81PyLVct9DDp7Oh8SN49NWiLu`. Set it: `npx wrangler secret put VERCEL_TOKEN`.
 3. In the Dropbox app db4cv uses (https://www.dropbox.com/developers/apps), add the redirect URI `https://vercel-mcp.samfreeman55.workers.dev/callback`.
 4. Set that app's credentials: `npx wrangler secret put DROPBOX_APP_KEY`, then `npx wrangler secret put DROPBOX_APP_SECRET`. Set `ALLOWED_ACCOUNT_ID` the same way, to the same `dbid:` as db4cv.
