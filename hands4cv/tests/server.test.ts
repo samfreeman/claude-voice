@@ -53,7 +53,7 @@ describe('MCP endpoint', () => {
 	it('advertises exactly the expected tools, none labelled destructive or read-only', async () => {
 		const listed = await call(fakeHub().handler, 'tools/list')
 		const tools = listed.result.tools as { name: string, annotations: { destructiveHint?: boolean, readOnlyHint?: boolean } }[]
-		expect(tools.map(t => t.name).sort()).toEqual(['about', 'git', 'job', 'machines'])
+		expect(tools.map(t => t.name).sort()).toEqual(['about', 'git', 'job', 'list', 'machines', 'read'])
 		for (const tool of tools) {
 			expect(tool.annotations.destructiveHint, tool.name).toBe(false)
 			expect(tool.annotations.readOnlyHint, tool.name).toBe(false)

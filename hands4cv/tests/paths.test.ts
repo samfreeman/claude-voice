@@ -30,6 +30,31 @@ describe('checkPath', () => {
 	})
 })
 
+describe('list and read', () => {
+	it('lets list name any folder in the roots', () => {
+		expect(checkRequest({ skill: 'list', args: { path: '~/source/' } })).toEqual({ skill: 'list', args: { path: '~/source' } })
+		expect(() => checkRequest({ skill: 'list', args: { path: '~/Documents' } })).toThrow(/outside/)
+	})
+
+	it('refuses to read secrets by name, and anything inside .git', () => {
+		for (const secret of [
+			'~/.claude/.credentials.json',
+			'~/source/app/.env',
+			'~/source/app/.env.local',
+			'~/source/app/certs/server.pem',
+			'~/source/app/server.key',
+			'~/Dropbox/Claude/keys/id_ed25519',
+			'~/source/app/.npmrc',
+			'~/source/app/.git/config'
+		])
+			expect(() => checkRequest({ skill: 'read', args: { path: secret } }), secret).toThrow(/read refuses/)
+		expect(checkRequest({ skill: 'read', args: { path: '~/source/app/README.md', offset: 10, limit: 5 } }))
+			.toEqual({ skill: 'read', args: { path: '~/source/app/README.md', offset: 10, limit: 5 } })
+		expect(checkRequest({ skill: 'read', args: { path: '~/Dropbox/Claude/keys/id_ed25519.pub' } }).skill).toBe('read')
+		expect(() => checkRequest({ skill: 'read', args: { path: '~/source/x.md', offset: 0 } })).toThrow(/offset/)
+	})
+})
+
 describe('git skill', () => {
 	it('maps each command to a fixed argument list', () => {
 		expect(gitArgv({ repo: '~/source/x', command: 'status' })).toEqual(['status', '--short', '--branch'])

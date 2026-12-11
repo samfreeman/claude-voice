@@ -14,11 +14,45 @@ export interface GitArgs {
 	stat?: boolean
 }
 
+export interface ListArgs {
+	path: string
+}
+
+export interface ReadArgs {
+	path: string
+	offset?: number
+	limit?: number
+}
+
 export type JobRequest =
 	| { skill: 'about', args: Record<string, never> }
 	| { skill: 'git', args: GitArgs }
+	| { skill: 'list', args: ListArgs }
+	| { skill: 'read', args: ReadArgs }
 
 export class SkillError extends Error {}
+
+// read never opens these, wherever they are (Sam, 2026-12-11). On the machine it also refuses anything git ignores.
+// list still shows their names.
+const secretNames = [
+	/^\.credentials\.json$/i,
+	/^\.env(\..*)?$/i,
+	/\.(pem|key|p12|pfx)$/i,
+	/^id_(rsa|ed25519|ecdsa|dsa)$/i,
+	/^\.(netrc|git-credentials|npmrc|pypirc)$/i
+]
+
+// Takes a path's segments (a ~ path, or a real path on the machine) and says why read must refuse it, if it must.
+export function secretReason(segments: string[]) {
+	if (segments.includes('.git'))
+		return 'it is inside a .git folder, which can hold tokens'
+	const name = segments[segments.length - 1] ?? ''
+	return secretNames.some(p => p.test(name))
+		? `${name} is a secret file by its name`
+		: undefined
+}
+
+const maxLines = 100_000
 
 // The program a skill needs on the machine; a machine without it isn't picked.
 export const needs = (request: JobRequest) =>
@@ -53,6 +87,19 @@ export function checkRequest(request: JobRequest): JobRequest {
 		const args: GitArgs = { ...request.args, repo: path }
 		gitArgv(args)
 		return { skill: 'git', args }
+	}
+	if (request.skill == 'list')
+		return { skill: 'list', args: { path: checkPath(request.args.path).path } }
+	if (request.skill == 'read') {
+		const { path } = checkPath(request.args.path)
+		const reason = secretReason(path.split('/'))
+		if (reason != null)
+			throw new SkillError(`read refuses ${path}: ${reason}.`)
+		const { offset, limit } = request.args
+		for (const [name, value] of [['offset', offset], ['limit', limit]] as const)
+			if (value != null && (!Number.isInteger(value) || value < 1 || value > maxLines))
+				throw new SkillError(`${name} must be a whole number from 1 to ${maxLines}: ${value}`)
+		return { skill: 'read', args: { path, offset, limit } }
 	}
 	throw new SkillError(`Unknown skill: ${(request as { skill: string }).skill}`)
 }

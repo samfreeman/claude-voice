@@ -15,6 +15,8 @@ voice ──MCP──▶ Worker ──▶ Durable Object "hub" ◀──WebSocke
 |---|---|---|
 | `machines` | not destructive | Sam's machines: which are live, when each was last seen, its OS, programs and folders |
 | `about` | not destructive | Ask a machine who it is and what it can do |
+| `list` | not destructive | One level of a folder: name, folder/file/link, size, modified time. Links shown, not followed. Up to 1000 entries |
+| `read` | not destructive | One text file, up to about 200,000 characters at a time, with `offset` and `limit` in lines. Refuses secrets (below), binary files and files over 5 MB |
 | `git` | not destructive | One git command in a repo: `status`, `log`, `diff`, or `pull` (fast-forward only) |
 | `job` | not destructive | A job's status, result and every logged step; without `job_id`, the recent jobs |
 
@@ -26,6 +28,7 @@ Every tool but `machines` and `job` takes an optional `machine`. Without one, th
 
 - **No shell.** A skill takes typed parameters and the agent runs a fixed program with a fixed argument list (`spawn`, `shell: false`). `pull` is `git pull --ff-only`: a repo with local commits or a split history stops and says so, and nothing is merged.
 - **Three roots.** Paths start with a tilde and sit inside `~/Dropbox/Claude`, `~/source` or `~/.claude` ([src/paths.ts](src/paths.ts)). The Worker checks a request before sending it, and the agent checks it again before running it, resolving links, so a symlink out of a root is refused too.
+- **read never opens a secret** (Sam, 2026-12-11). It refuses any file git ignores (`git check-ignore` on the machine, so `.env` files in every repo are covered), anything inside `.git`, and secret names wherever they are: `.credentials.json`, `.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`. Names are checked by the Worker on the path asked for, and by the agent on the real path after links are followed. `list` still shows the names. If git can't run, read refuses rather than skip the check.
 - **Every step logged, by two writers, neither of them voice.** The hub records each request, the check, the machine it went to, and each step the agent reports. The agent writes each step to `vorhand-log-<machine>.jsonl` in the root of Sam's Dropbox. That's one file per machine, because two machines appending to one Dropbox file make conflicted copies. Voice reads the steps through `job`; db4cv can't reach the root, so voice can't change the log.
 - **Who can call it.** Sign-in goes through Dropbox with the same app as db4cv, and only `ALLOWED_ACCOUNT_ID` gets in. Nothing from Dropbox is kept.
 - **Who can connect as a machine.** A machine enrolls once with `ENROLL_KEY` and gets its own secret. The hub keeps only the secret's SHA-256. Re-enrolling a name replaces its secret.

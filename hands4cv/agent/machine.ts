@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir, hostname, platform, release } from 'node:os'
-import { delimiter, join, sep } from 'node:path'
+import { delimiter, dirname, join, sep } from 'node:path'
 import { checkPath } from '../src/paths.ts'
-import { checkRequest, gitArgv, type JobRequest } from '../src/skills.ts'
+import { checkRequest, gitArgv, secretReason, type JobRequest, type ReadArgs } from '../src/skills.ts'
 
 export const agentVersion = '0.1.0'
 export const programs = ['git', 'node', 'npm', 'npx', 'claude']
@@ -142,22 +142,117 @@ export function runProgram(program: string, argv: string[], cwd: string, report:
 	})
 }
 
+const maxEntries = 1000
+const maxReadBytes = 5 * 1024 * 1024
+const maxTextChars = 200_000
+
+class Refusal extends Error {}
+
+const iso = (time: Date) =>
+	time.toISOString()
+
+export function listFolder(folder: string) {
+	if (!statSync(folder).isDirectory())
+		throw new Refusal('list takes a folder; that is a file. Use read for a file.')
+	const names = readdirSync(folder).sort((a, b) => a.localeCompare(b))
+	const entries = names.slice(0, maxEntries).map(name => {
+		try {
+			const info = lstatSync(join(folder, name))
+			const type = info.isSymbolicLink() ? 'link' : info.isDirectory() ? 'folder' : info.isFile() ? 'file' : 'other'
+			return { name, type, ...(type == 'file' ? { size: info.size } : {}), modified: iso(info.mtime) }
+		}
+		catch (error) {
+			return { name, type: 'unreadable', error: error instanceof Error ? error.message : String(error) }
+		}
+	})
+	return { total: names.length, ...(names.length > maxEntries ? { truncated: true, note: `Only the first ${maxEntries} entries, by name.` } : {}), entries }
+}
+
+// git check-ignore exits 0 when git ignores the file, 1 when it doesn't, and 128 outside a repo.
+export function gitIgnores(file: string) {
+	const result = spawnSync('git', ['check-ignore', '-q', '--', file], { cwd: dirname(file), shell: false, timeout: 10_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+	if (result.error != null)
+		throw new Refusal(`can't check whether git ignores this file (${result.error.message}), so it isn't read.`)
+	return result.status == 0
+}
+
+export function readText(file: string, args: Pick<ReadArgs, 'offset' | 'limit'>, report: Report) {
+	const segments = file.split(sep)
+	const reason = secretReason(segments)
+	if (reason != null)
+		throw new Refusal(`read refuses this file: ${reason}.`)
+	const info = statSync(file)
+	if (!info.isFile())
+		throw new Refusal('read takes a file; that is a folder. Use list for a folder.')
+	if (gitIgnores(file))
+		throw new Refusal('git ignores this file, and read never opens ignored files (they are where secrets like .env live).')
+	report('ignore checked', { ignored: false })
+	if (info.size > maxReadBytes)
+		throw new Refusal(`the file is ${info.size} bytes; read opens files up to ${maxReadBytes}.`)
+	const handle = openSync(file, 'r')
+	const head = Buffer.alloc(Math.min(info.size, 8000))
+	readSync(handle, head, 0, head.length, 0)
+	closeSync(handle)
+	if (head.includes(0))
+		throw new Refusal('it looks like a binary file, and read returns only text.')
+	const lines = readFileSync(file, 'utf8').split('\n')
+	const from = args.offset ?? 1
+	const last = Math.min(lines.length, args.limit == null ? lines.length : from + args.limit - 1)
+	const picked: string[] = []
+	let chars = 0
+	let to = from - 1
+	for (let n = from; n <= last; n++) {
+		const line = lines[n - 1]
+		if (chars + line.length + 1 > maxTextChars && picked.length > 0)
+			break
+		picked.push(line)
+		chars += line.length + 1
+		to = n
+	}
+	const truncated = to < last
+	return {
+		total_lines: lines.length,
+		from_line: from,
+		to_line: to,
+		...(truncated ? { truncated: true, next_offset: to + 1, note: `Stopped at about ${maxTextChars} characters; call read again with offset ${to + 1}.` } : {}),
+		text: picked.join('\n')
+	}
+}
+
 // The agent checks every request again before running it: the Worker's check is not trusted on its own.
 export async function runSkill(request: JobRequest, roots: Record<string, string>, report: Report, spawnFn: Spawn = spawn): Promise<Outcome> {
-	let checked: JobRequest
-	let cwd = ''
-	try {
-		checked = checkRequest(request)
-		if (checked.skill == 'git')
-			cwd = resolvePath(checked.args.repo, roots)
-	}
-	catch (error) {
+	const refused = (error: unknown): Outcome => {
 		const reason = error instanceof Error ? error.message : String(error)
 		report('refused', { reason })
 		return { ok: false, result: { error: `REFUSED on this machine: ${reason}` } }
 	}
-	report('checked', { skill: checked.skill, ...(cwd == '' ? {} : { path: cwd }) })
+	let checked: JobRequest
+	let path = ''
+	try {
+		checked = checkRequest(request)
+		if (checked.skill == 'git')
+			path = resolvePath(checked.args.repo, roots)
+		if (checked.skill == 'list' || checked.skill == 'read')
+			path = resolvePath(checked.args.path, roots)
+	}
+	catch (error) {
+		return refused(error)
+	}
+	report('checked', { skill: checked.skill, ...(path == '' ? {} : { path }) })
 	if (checked.skill == 'about')
 		return { ok: true, result: { data: machineInfo(roots) } }
-	return runProgram('git', gitArgv(checked.args), cwd, report, spawnFn)
+	if (checked.skill == 'git')
+		return runProgram('git', gitArgv(checked.args), path, report, spawnFn)
+	try {
+		const data = checked.skill == 'list'
+			? { path: checked.args.path, ...listFolder(path) }
+			: { path: checked.args.path, ...readText(path, checked.args, report) }
+		report(checked.skill == 'list' ? 'listed' : 'read', checked.skill == 'list' ? { entries: (data as { total: number }).total } : { to_line: (data as { to_line: number }).to_line })
+		return { ok: true, result: { data } }
+	}
+	catch (error) {
+		if (error instanceof Refusal)
+			return refused(error)
+		throw error
+	}
 }

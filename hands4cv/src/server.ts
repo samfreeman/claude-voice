@@ -13,7 +13,7 @@ export interface HubApi {
 	recentJobs(limit: number): Promise<Job[]>
 }
 
-const instructions = `Tools that run typed skills on Sam's own machines. Use them when a job needs a machine: running git, and later npm and Claude Code.
+const instructions = `Tools that run typed skills on Sam's own machines. Use them when a job needs a machine: listing folders and reading files on it, running git, and later npm and Claude Code.
 
 machines lists Sam's machines, which are live, and what each can run. Every other tool takes an optional machine; without one, the first live machine that can do the job does it, in Sam's order of preference. Every result names the machine that did the work.
 
@@ -109,6 +109,36 @@ export function buildServer(hub: HubApi) {
 		async args => {
 			const { machine: wanted, wait_seconds, ...gitArgs } = args
 			return json(summary(await hub.dispatch({ skill: 'git', args: gitArgs }, { machine: wanted, waitMs: waitMs(wait_seconds) })))
+		})
+
+	register(
+		server,
+		'list',
+		'List one folder on a machine: each entry\'s name, whether it is a folder, file or link, its size and when it was last modified. '
+		+ 'One level, up to 1000 entries by name. Links are shown, not followed.',
+		z.object({
+			path: z.string().min(1).describe('The folder, starting with a tilde, such as ~/source or ~/Dropbox/Claude/VÖRSANN.'),
+			machine,
+			wait_seconds: waitSeconds
+		}),
+		async args => json(summary(await hub.dispatch({ skill: 'list', args: { path: args.path } }, { machine: args.machine, waitMs: waitMs(args.wait_seconds) }))))
+
+	register(
+		server,
+		'read',
+		'Read one text file on a machine, up to about 200,000 characters at a time; offset and limit pick lines, counted from 1. '
+		+ 'It refuses secrets: any file git ignores (where .env files and the like live), anything inside .git, and secret-named files '
+		+ '(.credentials.json, .env files, *.pem, *.key, SSH keys, .netrc, .npmrc, .pypirc, .git-credentials). It refuses binary files and files over 5 MB.',
+		z.object({
+			path: z.string().min(1).describe('The file, starting with a tilde, such as ~/source/claude-voice/README.md.'),
+			offset: z.number().int().min(1).optional().describe('The first line to return, counted from 1. Default 1.'),
+			limit: z.number().int().min(1).optional().describe('How many lines at most. Default: as many as fit.'),
+			machine,
+			wait_seconds: waitSeconds
+		}),
+		async args => {
+			const { machine: wanted, wait_seconds, ...readArgs } = args
+			return json(summary(await hub.dispatch({ skill: 'read', args: readArgs }, { machine: wanted, waitMs: waitMs(wait_seconds) })))
 		})
 
 	register(

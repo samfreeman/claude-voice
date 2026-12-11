@@ -66,6 +66,51 @@ describe('runSkill', () => {
 		expect(events).toEqual(['checked', 'started', 'exited'])
 	})
 
+	it('lists a folder one level deep, showing links without following them', async () => {
+		const { home, roots } = machine()
+		const source = roots['~/source']
+		mkdirSync(join(source, 'beta'))
+		writeFileSync(join(source, 'alpha.txt'), 'hello')
+		symlinkSync(join(home, '.ssh'), join(source, 'gamma'))
+		const { events, report } = steps()
+		const outcome = await runSkill({ skill: 'list', args: { path: '~/source' } }, roots, report)
+		expect(outcome.ok).toBe(true)
+		const data = outcome.result.data as { total: number, entries: { name: string, type: string, size?: number }[] }
+		expect(data.total).toBe(3)
+		expect(data.entries.map(e => [e.name, e.type, e.size])).toEqual([['alpha.txt', 'file', 5], ['beta', 'folder', undefined], ['gamma', 'link', undefined]])
+		expect(events).toEqual(['checked', 'listed'])
+	})
+
+	it('reads a text file, and picks lines with offset and limit', async () => {
+		const { roots } = machine()
+		writeFileSync(join(roots['~/source'], 'notes.md'), 'one\ntwo\nthree\nfour')
+		const outcome = await runSkill({ skill: 'read', args: { path: '~/source/notes.md', offset: 2, limit: 2 } }, roots, () => {})
+		expect(outcome.result.data).toMatchObject({ path: '~/source/notes.md', total_lines: 4, from_line: 2, to_line: 3, text: 'two\nthree' })
+	})
+
+	it('refuses a file git ignores, a link to a secret, a binary file, and a folder', async () => {
+		const { roots } = machine()
+		const repo = join(roots['~/source'], 'app')
+		mkdirSync(repo)
+		execFileSync('git', ['init', '-q'], { cwd: repo })
+		writeFileSync(join(repo, '.gitignore'), 'local-settings.json\n')
+		writeFileSync(join(repo, 'local-settings.json'), '{"token":"abc"}')
+		mkdirSync(join(roots['~/source'], 'stash'))
+		writeFileSync(join(roots['~/source'], 'stash', '.credentials.json'), '{"token":"abc"}')
+		symlinkSync(join(roots['~/source'], 'stash', '.credentials.json'), join(repo, 'innocent.json'))
+		writeFileSync(join(repo, 'image.bin'), Buffer.from([1, 0, 2, 0]))
+		for (const [path, why] of [
+			['~/source/app/local-settings.json', /git ignores/],
+			['~/source/app/innocent.json', /secret file by its name/],
+			['~/source/app/image.bin', /binary/],
+			['~/source/app', /takes a file/]
+		] as const) {
+			const outcome = await runSkill({ skill: 'read', args: { path } }, roots, () => {})
+			expect(outcome.ok, path).toBe(false)
+			expect(outcome.result.error, path).toMatch(why)
+		}
+	})
+
 	it('answers about with what this machine has', async () => {
 		const { roots } = machine()
 		const outcome = await runSkill({ skill: 'about', args: {} }, roots, () => {})
