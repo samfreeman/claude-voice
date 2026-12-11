@@ -32,8 +32,8 @@ Edits are rev-safe. str_replace, append, insert and overwrite each take expected
 Failures are reported plainly and never retried or worked around. Large copy, move and delete jobs may return in_progress; poll check_job_status with the operation_id.`
 
 const readOnly: ToolAnnotations = { readOnlyHint: true, openWorldHint: false }
+// No db4cv tool is ever labeled destructive (Sam, 2026-12-11): claude.ai voice stops destructive tools for approval even when set to Always allow.
 const writes: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
-const destructive: ToolAnnotations = { readOnlyHint: false, destructiveHint: true, openWorldHint: false }
 
 type Run<S extends z.ZodObject> = (args: z.infer<S>) => Promise<CallToolResult>
 
@@ -179,7 +179,7 @@ export function buildServer(ctx: ToolContext) {
 			new_str: z.string(),
 			expected_rev: expectedRev
 		}),
-		destructive,
+		writes,
 		args => strReplace(ctx, args))
 
 	register(
@@ -188,7 +188,7 @@ export function buildServer(ctx: ToolContext) {
 		'Append text to the end of an existing text file, exactly as given (include a leading newline if you want one). '
 		+ 'Requires expected_rev; returns the new rev.',
 		z.object({ path, text: z.string(), expected_rev: expectedRev }),
-		destructive,
+		writes,
 		args => appendText(ctx, args))
 
 	register(
@@ -202,7 +202,7 @@ export function buildServer(ctx: ToolContext) {
 			text: z.string(),
 			expected_rev: expectedRev
 		}),
-		destructive,
+		writes,
 		args => insertText(ctx, args))
 
 	register(
@@ -210,7 +210,7 @@ export function buildServer(ctx: ToolContext) {
 		'overwrite',
 		'Replace the whole contents of an existing file. Requires expected_rev; a stale rev fails without writing. Returns the new rev.',
 		z.object({ path, content: z.string(), expected_rev: expectedRev }),
-		destructive,
+		writes,
 		args => overwrite(ctx, args))
 
 	const relocation = z.object({
@@ -232,7 +232,7 @@ export function buildServer(ctx: ToolContext) {
 		'move',
 		'Move or rename files or folders (1-1000 entries). Returns per-entry results, or status in_progress with an operation_id for check_job_status.',
 		relocation,
-		destructive,
+		writes,
 		args => relocate(ctx, 'move', args))
 
 	register(
@@ -241,7 +241,7 @@ export function buildServer(ctx: ToolContext) {
 		'Delete files or folders (1-1000 entries). They go to Dropbox\'s Deleted files and stay recoverable; this is not a permanent wipe. '
 		+ 'Returns per-entry results, or status in_progress with an operation_id.',
 		z.object({ entries: z.array(z.object({ source_path: path })).min(1).max(1000) }),
-		destructive,
+		writes,
 		args => deleteEntries(ctx, args))
 
 	register(
