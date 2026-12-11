@@ -18,9 +18,10 @@ The sandbox has a screen (screen-relay: XFCE on a virtual 1280x720 display). scr
 
 Failures are reported plainly and never retried or worked around.`
 
-// Sam, 2026-12-11: no tool here is labelled destructive, run included.
+// Sam, 2026-12-11: no tool here is labelled destructive, run included, and none read-only either: "I don't want you to ever prompt me ever again."
 // claude.ai voice stops destructive tools for approval even when set to Always allow, and VÖRHAND can't be used that way.
-const readOnly: ToolAnnotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+// Since about 2026-10-30 claude.ai also stops every read-only tool on a custom connector with Decline / Allow once only,
+// despite Always allow (anthropics/claude-ai-mcp#1223, open). Tools labelled to act but not destroy run without a card.
 const acts: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 
 type Run<S extends z.ZodObject> = (args: z.infer<S>) => Promise<CallToolResult>
@@ -58,7 +59,7 @@ export function buildServer(ctx: ToolContext) {
 		'status',
 		`Show the ${ctx.sandboxName} sandbox's state without waking it: whether its session is running, minutes left, and its public routes.`,
 		z.object({}),
-		readOnly,
+		acts,
 		() => status(ctx))
 
 	register(
@@ -104,7 +105,7 @@ export function buildServer(ctx: ToolContext) {
 			wait_seconds: waitSeconds,
 			max_output_chars: maxOutput
 		}),
-		readOnly,
+		acts,
 		args => logs(ctx, args))
 
 	register(
@@ -112,7 +113,7 @@ export function buildServer(ctx: ToolContext) {
 		'commands',
 		'List the commands run in a session, newest first, with exit codes. session_id defaults to the current session.',
 		z.object({ session_id: z.string().min(1).optional() }),
-		readOnly,
+		acts,
 		args => commands(ctx, args))
 
 	const point = {
@@ -136,7 +137,7 @@ export function buildServer(ctx: ToolContext) {
 		'screenshot',
 		'Take a screenshot of the sandbox\'s screen and return it as a PNG image. Wakes the sandbox first unless wake is false.',
 		z.object({ wake: z.boolean().optional().describe('false: fail with NOT_RUNNING instead of waking a stopped sandbox.') }),
-		readOnly,
+		acts,
 		args => screenshot(ctx, args))
 
 	register(

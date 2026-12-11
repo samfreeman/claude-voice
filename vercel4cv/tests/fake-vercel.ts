@@ -20,6 +20,7 @@ export class FakeVercel {
 	requests: { method: string, url: URL, body?: unknown }[] = []
 	nextOutput: { lines: { stream: string, data: string }[], exitCode: number | null, hangs?: boolean } = { lines: [], exitCode: 0 }
 	files = new Map<string, Uint8Array>()
+	screenshot?: Uint8Array
 	routes = [{ url: 'https://sb-viewer.vercel.run', subdomain: 'sb-viewer', port: 8080 }]
 	private count = 0
 
@@ -83,7 +84,9 @@ export class FakeVercel {
 			return Response.json({ session: this.session() })
 		}
 		if (rest == '/fs/read') {
-			const file = this.files.get((body as { path: string }).path)
+			const wanted = (body as { path: string }).path
+			// Each screenshot gets its own file name, so the fake serves its screenshot under any of them.
+			const file = this.files.get(wanted) ?? (wanted.startsWith('/tmp/vercel4cv-shot-') ? this.screenshot : undefined)
 			return file == undefined
 				? Response.json({ error: { code: 'not_found', message: 'no such file' } }, { status: 404 })
 				: new Response(file, { headers: { 'Content-Type': 'application/octet-stream' } })

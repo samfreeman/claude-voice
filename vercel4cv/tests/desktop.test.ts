@@ -43,11 +43,28 @@ describe('screen', () => {
 })
 
 describe('screenshot', () => {
-	it('returns the PNG as an image', async () => {
+	it('returns the PNG as an image, from a file of its own', async () => {
 		const { fake, ctx } = setup()
-		fake.files.set('/tmp/vercel4cv-screenshot.png', new Uint8Array([137, 80, 78, 71]))
+		fake.screenshot = new Uint8Array([137, 80, 78, 71])
 		const result = await screenshot(ctx)
 		expect(result.content[0]).toEqual({ type: 'image', data: 'iVBORw==', mimeType: 'image/png' })
+		await screenshot(ctx)
+		const [first, second] = scripts(fake)
+		expect(first.env?.SHOT).toMatch(/^\/tmp\/vercel4cv-shot-[0-9a-f-]{36}\.png$/)
+		expect(second.env?.SHOT).not.toBe(first.env?.SHOT)
+		const reads = fake.requests.filter(r => r.url.pathname.endsWith('/fs/read')).map(r => (r.body as { path: string }).path)
+		expect(reads).toEqual([first.env?.SHOT, second.env?.SHOT])
+	})
+
+	it('waits for a screenshot already in flight instead of failing busy, and says so if it never clears', async () => {
+		const { fake, ctx } = setup()
+		fake.screenshot = new Uint8Array([137])
+		await screenshot(ctx)
+		const [sent] = scripts(fake)
+		expect(sent.args[1]).toContain('grep -qi busy')
+		expect(sent.args[1]).toContain('BUSY: another screenshot was still being taken')
+		fake.nextOutput = { lines: [{ stream: 'stderr', data: 'BUSY: another screenshot was still being taken after 3 seconds.' }], exitCode: 1 }
+		await expect(screenshot(ctx)).rejects.toThrow(/BUSY: another screenshot/)
 	})
 
 	it('with wake false, reports NOT_RUNNING and leaves a stopped sandbox stopped', async () => {

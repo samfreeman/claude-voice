@@ -5,7 +5,7 @@ import { exec, json, runningSession, ToolError, type ToolContext } from './tools
 // streamed to a browser viewer on port 8080, and driven from the shell one command at a time.
 
 export const viewerPort = 8080
-const shotPath = '/tmp/vercel4cv-screenshot.png'
+const shotPrefix = '/tmp/vercel4cv-shot-'
 
 async function shell(ctx: ToolContext, script: string, env?: Record<string, string>) {
 	const found = await ctx.api.getSandbox(ctx.sandboxName, true)
@@ -51,12 +51,25 @@ export async function screen(ctx: ToolContext) {
 	})
 }
 
+// screen-relay takes one screenshot at a time and answers any other with busy (HTTP 503), and the side panel polls
+// while voice takes its own, so a busy screenshot waits for the one in flight (up to about 3 seconds) instead of failing.
+// Each call writes its own file, so two calls never read each other's picture; files older than a minute are removed.
+const shotScript = 'find /tmp -maxdepth 1 -name "vercel4cv-shot-*.png" -mmin +1 -delete 2>/dev/null\n'
+	+ 'for i in 1 2 3 4 5 6 7 8 9 10; do\n'
+	+ '\tif out=$(screen-relay screenshot "$SHOT" --json 2>&1); then exit 0; fi\n'
+	+ '\tif ! grep -qi busy <<< "$out"; then echo "$out" >&2; exit 1; fi\n'
+	+ '\tsleep 0.3\n'
+	+ 'done\n'
+	+ 'echo "BUSY: another screenshot was still being taken after 3 seconds. This isn\'t Sam\'s viewer: screenshots work while it holds control. Try again." >&2\n'
+	+ 'exit 1'
+
 // wake: false is for the side panel, which polls: it reports NOT_RUNNING instead of waking a stopped sandbox.
 export async function screenshot(ctx: ToolContext, args: { wake?: boolean } = {}): Promise<CallToolResult> {
 	const found = args.wake == false ? await runningSession(ctx) : await ctx.api.getSandbox(ctx.sandboxName, true)
-	const result = await exec(ctx, found.session.id, `screen-relay screenshot ${shotPath} --json`, undefined, 120)
+	const path = `${shotPrefix}${crypto.randomUUID()}.png`
+	const result = await exec(ctx, found.session.id, shotScript, { SHOT: path }, 120)
 	requireSuccess('Screenshot', result)
-	const bytes = await ctx.api.readFile(found.session.id, shotPath)
+	const bytes = await ctx.api.readFile(found.session.id, path)
 	if (bytes == null)
 		throw new ToolError('Screenshot: screen-relay reported success but the PNG is missing.')
 	return { content: [{ type: 'image', data: base64(bytes), mimeType: 'image/png' }] }

@@ -28,7 +28,7 @@ function handler() {
 }
 
 describe('MCP endpoint', () => {
-	it('advertises exactly the expected tools, none labelled destructive', async () => {
+	it('advertises exactly the expected tools, none labelled destructive or read-only', async () => {
 		const listed = await call(handler().handler, 'tools/list')
 		const tools = listed.result.tools as { name: string, annotations: { destructiveHint?: boolean, readOnlyHint?: boolean } }[]
 		expect(tools.map(t => t.name).sort()).toEqual([
@@ -37,7 +37,8 @@ describe('MCP endpoint', () => {
 		for (const tool of tools)
 			expect(tool.annotations.destructiveHint, tool.name).toBe(false)
 		const readOnly = tools.filter(t => t.annotations.readOnlyHint).map(t => t.name).sort()
-		expect(readOnly).toEqual(['commands', 'logs', 'screenshot', 'status'])
+		// claude.ai prompts for every read-only tool on a custom connector (anthropics/claude-ai-mcp#1223).
+		expect(readOnly).toEqual([])
 	})
 
 	it('points the screen tool at the side-panel view and serves it as an MCP App', async () => {

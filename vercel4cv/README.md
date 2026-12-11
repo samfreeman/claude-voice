@@ -6,15 +6,15 @@ A remote MCP server that drives VÖRHAND, the `vorhand` Vercel sandbox, for Clau
 
 | Tool | Label | Does |
 |---|---|---|
-| `status` | read-only | The sandbox's state without waking it: session status, minutes left, routes |
+| `status` | not destructive | The sandbox's state without waking it: session status, minutes left, routes |
 | `wake` | not destructive | Resume the sandbox if stopped; optionally extend it in the same call |
 | `extend` | not destructive | Extend the running session's timeout |
 | `run` | not destructive | Run a command with `bash -lc` (waking the sandbox if needed) and return stdout, stderr and exit code in one call |
-| `logs` | read-only | Read a command's output and whether it has finished |
-| `commands` | read-only | List a session's commands with exit codes |
+| `logs` | not destructive | Read a command's output and whether it has finished |
+| `commands` | not destructive | List a session's commands with exit codes |
 | `stop` | not destructive | Stop the running session; files are kept in the snapshot |
 | `screen` | not destructive | Start VÖRHAND's screen if it isn't running, return the viewer link for Sam's browser, and open the live view beside the chat |
-| `screenshot` | read-only | The screen as a PNG image; `wake: false` reports `NOT_RUNNING` instead of waking the sandbox |
+| `screenshot` | not destructive | The screen as a PNG image; `wake: false` reports `NOT_RUNNING` instead of waking the sandbox. A screenshot already in flight is waited for (up to about 3 s) instead of failing `busy` |
 | `click`, `type`, `key`, `scroll` | not destructive | Drive the screen; coordinates are fractions of the screen, 0 to 1 |
 | `launch` | not destructive | Open an app on the screen, such as `google-chrome --no-first-run <url>` |
 
@@ -24,7 +24,7 @@ The screen is [screen-relay](https://screen-relay.dev) on VÖRHAND itself: XFCE 
 
 `screen` carries an [MCP App](https://modelcontextprotocol.io/extensions/apps) view, `ui://vorhand/screen` ([src/screen-view.ts](src/screen-view.ts)), which Claude shows in the side panel. screen-relay's own viewer can't be framed (it sends `X-Frame-Options: DENY`), so the view polls `screenshot` through Claude about once a second and turns a click on the picture into a `click` call. It polls with `wake: false`, so an open panel never wakes a stopped sandbox, and it pauses while hidden. It loads one outside file, the MCP Apps library from unpkg. Claude caches a connector's tools per conversation: the view appears in a new conversation or call, not one already open.
 
-**No tool is labelled destructive, `run` included** (Sam, 2026-12-11). That means voice runs any command without asking. The limits are the token's scope (one Vercel project) and who can sign in (Sam's Dropbox account only).
+**No tool is labelled destructive, `run` included, and none read-only** (Sam, 2026-12-11). Read-only is left off because claude.ai, since about 2026-10-30, stops every read-only tool on a custom connector with only Decline / Allow once, despite Always allow ([anthropics/claude-ai-mcp#1223](https://github.com/anthropics/claude-ai-mcp/issues/1223)). That means voice runs any command without asking. The limits are the token's scope (one Vercel project) and who can sign in (Sam's Dropbox account only).
 
 `run` waits up to `wait_seconds` (default 50, max 280). A command still going after that returns its output so far plus `command_id`, and `logs` picks it up. Long output keeps the last `max_output_chars` (default 60,000) of each stream and reports how many characters were dropped.
 
