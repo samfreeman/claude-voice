@@ -1,0 +1,27 @@
+{
+  "name": "hands-mcp",
+  "version": "0.1.0",
+  "description": "Remote MCP for Claude voice: runs typed skills on Sam's own machines through an agent on each",
+  "type": "module",
+  "private": true,
+  "author": "Sam Freeman",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p agent",
+    "test": "vitest run",
+    "agent": "node agent/agent.ts"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.2.4",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261103.1",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.157.0"
+  }
+}

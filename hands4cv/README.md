@@ -1,0 +1,72 @@
+# hands-mcp (Hands for CV)
+
+A remote MCP server that lets Claude voice run typed skills on Sam's own machines. It runs on Cloudflare Workers and is added to claude.ai as a custom connector. An agent on each machine keeps a connection open to it and runs the jobs it sends.
+
+Why it exists: voice can already read and write Dropbox (db4cv) and GitHub without prompts. Running a command was the gap. VÖRHAND's Vercel sandbox is out of free allowance until 2027-01-01, and the desktop app's bridge ties a chat to one computer. The design is in `/Claude/VÖRSANN/VÖRHAND/design-machines-2026-12-11.md`; this is its first piece (agreed 2026-12-11).
+
+```
+voice ──MCP──▶ Worker ──▶ Durable Object "hub" ◀──WebSocket── agent on each machine
+                            (machines, jobs, steps)          (runs the skill, logs every step)
+```
+
+## Tools
+
+| Tool | Label | Does |
+|---|---|---|
+| `machines` | not destructive | Sam's machines: which are live, when each was last seen, its OS, programs and folders |
+| `about` | not destructive | Ask a machine who it is and what it can do |
+| `git` | not destructive | One git command in a repo: `status`, `log`, `diff`, or `pull` (fast-forward only) |
+| `job` | not destructive | A job's status, result and every logged step; without `job_id`, the recent jobs |
+
+No tool is labelled destructive or read-only, the Vercel for CV way (Sam, 2026-12-11): claude.ai stops destructive tools even under Always allow, and stops read-only tools on custom connectors too ([anthropics/claude-ai-mcp#1223](https://github.com/anthropics/claude-ai-mcp/issues/1223)).
+
+Every tool but `machines` and `job` takes an optional `machine`. Without one, the first live machine that has what the job needs does it, in the order set by `PRIORITY`. A tool waits up to `wait_seconds` (default 20, max 28) and then returns the `job_id` of a job still running.
+
+## The gate
+
+- **No shell.** A skill takes typed parameters and the agent runs a fixed program with a fixed argument list (`spawn`, `shell: false`). `pull` is `git pull --ff-only`: a repo with local commits or a split history stops and says so, and nothing is merged.
+- **Three roots.** Paths start with a tilde and sit inside `~/Dropbox/Claude`, `~/source` or `~/.claude` ([src/paths.ts](src/paths.ts)). The Worker checks a request before sending it, and the agent checks it again before running it, resolving links, so a symlink out of a root is refused too.
+- **Every step logged, by two writers, neither of them voice.** The hub records each request, the check, the machine it went to, and each step the agent reports. The agent writes each step to `vorhand-log-<machine>.jsonl` in the root of Sam's Dropbox. That's one file per machine, because two machines appending to one Dropbox file make conflicted copies. Voice reads the steps through `job`; db4cv can't reach the root, so voice can't change the log.
+- **Who can call it.** Sign-in goes through Dropbox with the same app as db4cv, and only `ALLOWED_ACCOUNT_ID` gets in. Nothing from Dropbox is kept.
+- **Who can connect as a machine.** A machine enrolls once with `ENROLL_KEY` and gets its own secret. The hub keeps only the secret's SHA-256. Re-enrolling a name replaces its secret.
+
+## The agent
+
+[agent/agent.ts](agent/agent.ts), plain Node 24 with no dependencies, run straight from this repo (Node strips the types). It connects to `/agent/connect` with `Authorization: Bearer <name>:<secret>`, sends `hello` with what the machine has, pings every 20 seconds and reconnects with backoff. Between messages the Durable Object hibernates; Cloudflare answers the pings without waking it.
+
+- Name: the machine's hostname, lowercased (`Sams-Yoga` is `sams-yoga`). `VORHAND_NAME` overrides it.
+- Dropbox: `VORHAND_DROPBOX`, else `~/Dropbox`, else under WSL `/mnt/c/Users/$USER/Dropbox`. `~/source` and `~/.claude` are in the home folder the agent runs in.
+- Config: `~/.config/vorhand/agent.json` (`url`, `name`, `secret`), mode 600. `VORHAND_CONFIG` overrides the path.
+
+Set up a machine:
+
+```
+cd ~/source/claude-voice/hands4cv
+node agent/agent.ts enroll    # reads the key from ~/Dropbox/.vorhand-enroll-key
+node agent/agent.ts           # stays running
+```
+
+On Windows it runs in WSL, started at login by Task Scheduler.
+
+## Develop
+
+From `hands4cv/`:
+
+```
+npm install
+npm test            # vitest: paths, skills, hub, MCP endpoint, and the agent against a real git repo
+npm run typecheck   # the Worker, then the agent
+```
+
+End to end on one machine, with a real agent and no sign-in: `npx wrangler dev -c tests/e2e/wrangler.jsonc --port 8799` serves the Worker plus `/test/machines`, `/test/dispatch` and `/test/job`. Enroll an agent against `http://localhost:8799` with `VORHAND_URL`, `VORHAND_CONFIG` and `VORHAND_DROPBOX` pointing at scratch files. That config is for local runs only and is never deployed.
+
+## Deploy
+
+**Nothing goes live until it's pushed to GitHub**, and only on Sam's say-so. Deploy from a clean tree level with `origin`.
+
+1. Make the KV namespace (`npx wrangler kv namespace create HANDS_MCP_OAUTH_KV`) and put its id in `wrangler.jsonc`.
+2. In the Dropbox app db4cv uses (https://www.dropbox.com/developers/apps), add the redirect URI `https://hands-mcp.samfreeman55.workers.dev/callback`.
+3. Set the secrets with `npx wrangler secret put`: `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `ALLOWED_ACCOUNT_ID` (the same `dbid:` as db4cv), and `ENROLL_KEY`. Put the same `ENROLL_KEY` in `~/Dropbox/.vorhand-enroll-key`.
+4. Deploy: `npx wrangler deploy`.
+5. Enroll and start the agent on each machine.
+6. In claude.ai: **Customize > Connectors > Add custom connector**, URL `https://hands-mcp.samfreeman55.workers.dev/mcp`. Set its tools to Always allow.
