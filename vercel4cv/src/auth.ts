@@ -3,8 +3,8 @@ import type { FetchFn } from '../../shared/dropbox/client'
 import { authorizeUrl, exchangeCode, revokeToken, type DropboxApp } from '../../shared/dropbox/oauth'
 import { defaultRedirectHosts, type Env, type Props } from './env'
 
-// Sam proves who he is by signing in to Dropbox, as with db4cv. This server only needs his account id:
-// the Dropbox token is revoked straight away and nothing of it is kept.
+// Sam proves who he is by signing in to Dropbox, as with db4cv. The refresh token is kept, encrypted in the grant's props,
+// so deploy can download a POC folder. Revoking any token from a grant revokes its refresh token too, so only a refused account's is revoked.
 
 const workerFetch: FetchFn = (input, init) =>
 	fetch(input, init)
@@ -54,11 +54,12 @@ async function callback(request: Request, env: Env) {
 	catch (error) {
 		return page(502, 'Dropbox sign-in failed', message(error))
 	}
-	await revokeToken(workerFetch, grant.accessToken)
 	const refusal = accountRefusal(grant.accountId, env.ALLOWED_ACCOUNT_ID)
-	if (refusal != null)
+	if (refusal != null) {
+		await revokeToken(workerFetch, grant.accessToken)
 		return page(403, 'Account not allowed', refusal)
-	const props: Props = { accountId: grant.accountId }
+	}
+	const props: Props = { accountId: grant.accountId, refreshToken: grant.refreshToken }
 	const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
 		request: resumed.request,
 		userId: encodeURIComponent(grant.accountId),

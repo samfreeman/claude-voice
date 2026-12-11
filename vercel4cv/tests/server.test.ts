@@ -32,7 +32,7 @@ describe('MCP endpoint', () => {
 		const listed = await call(handler().handler, 'tools/list')
 		const tools = listed.result.tools as { name: string, annotations: { destructiveHint?: boolean, readOnlyHint?: boolean } }[]
 		expect(tools.map(t => t.name).sort()).toEqual([
-			'click', 'commands', 'extend', 'key', 'launch', 'logs', 'run', 'screen', 'screenshot', 'scroll', 'status', 'stop', 'type', 'wake'
+			'click', 'commands', 'deploy', 'extend', 'key', 'launch', 'logs', 'run', 'screen', 'screenshot', 'scroll', 'status', 'stop', 'type', 'wake'
 		])
 		for (const tool of tools)
 			expect(tool.annotations.destructiveHint, tool.name).toBe(false)

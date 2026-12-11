@@ -14,10 +14,29 @@ export interface Env {
 	VERCEL_PROJECT_ID: string
 	VERCEL_TEAM_ID?: string
 	SANDBOX_NAME: string
+	// deploy: the projects it may publish a POC to, as name=projectId pairs separated by commas.
+	// Each project's own token is a secret named DEPLOY_TOKEN_<NAME>, e.g. DEPLOY_TOKEN_VORWAY.
+	DEPLOY_PROJECTS?: string
 }
 
 export interface Props {
 	accountId: string
+	// Kept from the Dropbox sign-in so deploy can hand VÖRHAND a short-lived token to download a folder.
+	// Sign-ins from before deploy existed don't have it: reconnect the connector once.
+	refreshToken?: string
+}
+
+export function deployProjects(env: Env) {
+	const secrets = env as unknown as Record<string, unknown>
+	const projects: Record<string, { projectId: string, token?: string }> = {}
+	for (const pair of (env.DEPLOY_PROJECTS ?? '').split(',')) {
+		const [name, projectId] = pair.split('=').map(s => s.trim())
+		if (name && projectId) {
+			const token = secrets[`DEPLOY_TOKEN_${name.toUpperCase().replace(/-/g, '_')}`]
+			projects[name] = { projectId, token: typeof token == 'string' && token != '' ? token : undefined }
+		}
+	}
+	return projects
 }
 
 export const defaultRedirectHosts = 'claude.ai,claude.com'

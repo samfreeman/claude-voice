@@ -4,6 +4,15 @@ import { VercelError, type Command, type CommandRequest, type SandboxAndSession,
 export interface ToolContext {
 	api: VercelClient
 	sandboxName: string
+	deploy?: DeployContext
+}
+
+// What deploy needs: the projects it may deploy to, each with its own project-scoped token,
+// and a fresh Dropbox access token for VÖRHAND to download the folder with.
+export interface DeployContext {
+	teamId?: string
+	projects: Record<string, { projectId: string, token?: string }>
+	dropboxToken: () => Promise<string>
 }
 
 export class ToolError extends Error {}
@@ -134,7 +143,7 @@ interface Execution {
 }
 
 // Starts a command and reads its output until it finishes or waitMs passes.
-async function execute(ctx: ToolContext, sessionId: string, request: CommandRequest, waitMs: number, maxChars: number): Promise<Execution> {
+export async function execute(ctx: ToolContext, sessionId: string, request: CommandRequest, waitMs: number, maxChars: number): Promise<Execution> {
 	const deadline = Date.now() + waitMs
 	const output = collector(maxChars)
 	let started: Command | undefined
@@ -160,7 +169,7 @@ async function execute(ctx: ToolContext, sessionId: string, request: CommandRequ
 	return { command, output: output.result() }
 }
 
-function report(sessionId: string, run: Execution, waitSeconds: number) {
+export function report(sessionId: string, run: Execution, waitSeconds: number) {
 	const finished = run.command.exitCode != null
 	return json({
 		finished,

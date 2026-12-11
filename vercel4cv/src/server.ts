@@ -1,6 +1,7 @@
 import { McpServer, type CallToolResult, type ToolAnnotations } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { click, key, launch, screen, screenshot, scroll, typeText } from './desktop'
+import { deploy } from './deploy'
 import { screenViewHtml, screenViewMeta, screenViewMime, screenViewUri } from './screen-view'
 import { commands, extend, failure, logs, run, status, stop, wake, type ToolContext } from './tools'
 
@@ -183,6 +184,20 @@ export function buildServer(ctx: ToolContext) {
 		z.object({ command: z.string().min(1) }),
 		acts,
 		args => launch(ctx, args))
+
+	register(
+		server,
+		'deploy',
+		'Publish a POC to production on Vercel straight from Dropbox: VÖRHAND downloads the folder, leaves out tests/, and runs Vercel\'s CLI on it. '
+		+ 'Only a folder under /Claude ending in /.wag/poc, and only to a project this server lists. '
+		+ 'Waits up to wait_seconds (default 240); the first deploy also downloads the CLI. The production URL is the last line of stdout.',
+		z.object({
+			folder: z.string().min(1).describe('The POC folder in Dropbox, such as /Claude/VÖRSANN/VÖRWAY/.wag/poc.'),
+			project: z.string().regex(/^[a-z0-9-]+$/).describe('The Vercel project name, such as vorway.'),
+			wait_seconds: waitSeconds
+		}),
+		acts,
+		args => deploy(ctx, args))
 
 	register(
 		server,

@@ -17,7 +17,9 @@
     "ALLOWED_REDIRECT_HOSTS": "claude.ai,claude.com",
     "SANDBOX_NAME": "vorhand",
     "VERCEL_PROJECT_ID": "prj_2TS81PyLVct9DDp7Oh8SN49NWiLu",
-    "VERCEL_TEAM_ID": "team_J77LealKrH2aVj5gYRW2IjJ1"
+    "VERCEL_TEAM_ID": "team_J77LealKrH2aVj5gYRW2IjJ1",
+    // Where deploy may publish a POC: name=projectId pairs. Each needs its own token as the secret DEPLOY_TOKEN_<NAME>.
+    "DEPLOY_PROJECTS": "vorway=prj_vxAdSUk1sDOY8meuVmcUGaXqXIbZ"
   },
   "observability": { "enabled": true }
 }
