@@ -2,8 +2,10 @@ import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir, hostname, platform, release } from 'node:os'
 import { delimiter, dirname, join, sep } from 'node:path'
+import { defaultRules, type BrowserRules } from '../src/browser-rules.ts'
 import { checkPath } from '../src/paths.ts'
 import { checkRequest, gitArgv, secretReason, type JobRequest, type ReadArgs } from '../src/skills.ts'
+import { BrowserDriver, browserSetup } from './browser.ts'
 
 export const agentVersion = '0.1.0'
 export const programs = ['git', 'node', 'npm', 'npx', 'claude']
@@ -14,7 +16,20 @@ export type Report = (event: string, detail?: unknown) => void
 
 export interface Outcome {
 	ok: boolean
-	result: { exit_code?: number, stdout?: string, stderr?: string, error?: string, data?: unknown }
+	result: { exit_code?: number, stdout?: string, stderr?: string, error?: string, data?: unknown, image?: { data: string, mimeType: string }, ask?: unknown }
+}
+
+// The browser, on a machine that has one (Windows, next to Sam's desktop). Started on the first browser job.
+let driver: BrowserDriver | undefined
+const setup = browserSetup()
+export const hasBrowser = () =>
+	setup != null
+
+export function browserDriver() {
+	if (setup == null)
+		return undefined
+	driver ??= new BrowserDriver(setup)
+	return driver
 }
 
 export const isWsl = () =>
@@ -77,7 +92,7 @@ export function machineInfo(roots: Record<string, string>) {
 		os: isWsl() ? `WSL on Windows (${release()})` : `${platform()} ${release()}`,
 		platform: platform(),
 		node: process.version,
-		programs: findPrograms(),
+		programs: { ...findPrograms(), browser: hasBrowser() },
 		roots
 	}
 }
@@ -220,7 +235,15 @@ export function readText(file: string, args: Pick<ReadArgs, 'offset' | 'limit'>,
 }
 
 // The agent checks every request again before running it: the Worker's check is not trusted on its own.
-export async function runSkill(request: JobRequest, roots: Record<string, string>, report: Report, spawnFn: Spawn = spawn): Promise<Outcome> {
+export async function runSkill(request: JobRequest, roots: Record<string, string>, report: Report, spawnFn: Spawn = spawn, rules: BrowserRules = defaultRules): Promise<Outcome> {
+	if (request.skill == 'browser') {
+		const browser = browserDriver()
+		if (browser == null) {
+			report('refused', { reason: 'no browser on this machine' })
+			return { ok: false, result: { error: 'REFUSED on this machine: it has no browser set up.' } }
+		}
+		return browser.run(request.args, rules, report)
+	}
 	const refused = (error: unknown): Outcome => {
 		const reason = error instanceof Error ? error.message : String(error)
 		report('refused', { reason })
@@ -243,6 +266,8 @@ export async function runSkill(request: JobRequest, roots: Record<string, string
 		return { ok: true, result: { data: machineInfo(roots) } }
 	if (checked.skill == 'git')
 		return runProgram('git', gitArgv(checked.args), path, report, spawnFn)
+	if (checked.skill == 'browser')
+		return refused(new Error('a browser job reached the file skills'))
 	try {
 		const data = checked.skill == 'list'
 			? { path: checked.args.path, ...listFolder(path) }

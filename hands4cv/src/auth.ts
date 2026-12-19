@@ -2,6 +2,8 @@ import { accountRefusal, page, redirectAllowed } from './auth-policy.ts'
 import type { FetchFn } from '../../shared/dropbox/client'
 import { authorizeUrl, exchangeCode, revokeToken, type DropboxApp } from '../../shared/dropbox/oauth'
 import { defaultRedirectHosts, type Env, type Props } from './env.ts'
+import { hubStub } from './mcp.ts'
+import { loginCallback, loginStatePrefix, settings, type SettingsHub } from './settings.ts'
 
 // Sam proves who he is by signing in to Dropbox, as with db4cv. Nothing from Dropbox is kept:
 // the token is revoked as soon as the account id is read.
@@ -77,7 +79,11 @@ export const authHandler = {
 		if (pathname == '/authorize')
 			return authorize(request, env)
 		if (pathname == '/callback')
-			return callback(request, env)
+			return (new URL(request.url).searchParams.get('state') ?? '').startsWith(loginStatePrefix)
+				? loginCallback(request, env)
+				: callback(request, env)
+		if (pathname == '/browser' || pathname.startsWith('/browser/'))
+			return settings(request, env, hubStub(env) as unknown as SettingsHub)
 		if (pathname == '/')
 			return page(200, 'Hands for CV', 'A remote MCP server that lets Claude voice run typed skills on Sam\'s own machines. Add /mcp on this host as a custom connector in Claude.')
 		return new Response('Not found', { status: 404 })

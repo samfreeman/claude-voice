@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
+import type { BrowserRules } from './browser-rules.ts'
 import type { Env } from './env.ts'
 import { Hub, HubError, type AgentMessage, type HubStorage, type Link } from './hub.ts'
 import type { JobRequest } from './skills.ts'
@@ -23,7 +24,7 @@ export class HubObject extends DurableObject<Env> {
 		this.hub = new Hub(
 			this.ctx.storage as unknown as HubStorage,
 			{ links: () => this.links() },
-			{ priority: (env.PRIORITY ?? '').split(',') })
+			{ priority: (env.PRIORITY ?? '').split(','), publicUrl: env.PUBLIC_URL })
 	}
 
 	private links(): Link[] {
@@ -129,5 +130,19 @@ export class HubObject extends DurableObject<Env> {
 
 	events(limit: number) {
 		return this.hub.events(limit)
+	}
+
+	image(jobId: string) {
+		return this.hub.image(jobId)
+	}
+
+	// The browser rules. Read by the settings page and the MCP tools; changed only by the settings page, behind Sam's sign-in.
+
+	browserRules() {
+		return this.hub.browserRules()
+	}
+
+	saveBrowserRules(rules: BrowserRules) {
+		return this.hub.saveBrowserRules(rules)
 	}
 }

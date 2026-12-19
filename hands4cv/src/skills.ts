@@ -1,3 +1,4 @@
+import { BrowserRefusal, checkKey, parseWebUrl } from './browser-rules.ts'
 import { checkPath } from './paths.ts'
 
 // The TSkills a machine can run. Each one is typed: no shell, no command line from voice.
@@ -24,11 +25,29 @@ export interface ReadArgs {
 	limit?: number
 }
 
+// The browser (Sam, 2026-12-19). Coordinates are fractions of the page's view, from 0 to 1, measured from the top left.
+// Reading is free on any site; clicking and keys are checked against the browser rules, by the hub and again on the machine.
+export const browserActions = ['goto', 'screenshot', 'read', 'click', 'scroll', 'key'] as const
+export type BrowserAction = typeof browserActions[number]
+
+export interface BrowserArgs {
+	action: BrowserAction
+	url?: string
+	x?: number
+	y?: number
+	// scroll: how far, in screens; negative scrolls up.
+	screens?: number
+	key?: string
+	// Every action but read returns a screenshot afterwards unless this is false.
+	screenshot?: boolean
+}
+
 export type JobRequest =
 	| { skill: 'about', args: Record<string, never> }
 	| { skill: 'git', args: GitArgs }
 	| { skill: 'list', args: ListArgs }
 	| { skill: 'read', args: ReadArgs }
+	| { skill: 'browser', args: BrowserArgs }
 
 export class SkillError extends Error {}
 
@@ -58,7 +77,38 @@ const maxLines = 100_000
 export const needs = (request: JobRequest) =>
 	request.skill == 'git'
 		? 'git'
-		: undefined
+		: request.skill == 'browser'
+			? 'browser'
+			: undefined
+
+const fraction = (name: string, value: unknown) => {
+	if (typeof value != 'number' || !Number.isFinite(value) || value < 0 || value > 1)
+		throw new SkillError(`${name} must be a fraction of the view from 0 to 1: ${value}`)
+	return value
+}
+
+// The shape of a browser request. The rules (which sites, which keys) are checked separately, with the rules in hand.
+export function checkBrowserArgs(args: BrowserArgs): BrowserArgs {
+	const screenshot = args.screenshot == false ? false : undefined
+	if (args.action == 'goto') {
+		if (typeof args.url != 'string' || args.url == '')
+			throw new SkillError('goto needs a url.')
+		return { action: 'goto', url: parseWebUrl(args.url).toString(), screenshot }
+	}
+	if (args.action == 'screenshot' || args.action == 'read')
+		return { action: args.action }
+	if (args.action == 'click')
+		return { action: 'click', x: fraction('x', args.x), y: fraction('y', args.y), screenshot }
+	if (args.action == 'scroll') {
+		const screens = args.screens ?? 1
+		if (typeof screens != 'number' || !Number.isFinite(screens) || screens == 0 || Math.abs(screens) > 20)
+			throw new SkillError(`screens must be a number from -20 to 20, not 0: ${args.screens}`)
+		return { action: 'scroll', screens, screenshot }
+	}
+	if (args.action == 'key')
+		return { action: 'key', key: checkKey(String(args.key ?? '')), screenshot }
+	throw new SkillError(`Unknown browser action: ${(args as { action: string }).action}. Use one of ${browserActions.join(', ')}.`)
+}
 
 // pull only fast-forwards: if the repo has local commits or has split from its remote, it stops and says so, and nothing is merged.
 export function gitArgv(args: GitArgs) {
@@ -101,5 +151,12 @@ export function checkRequest(request: JobRequest): JobRequest {
 				throw new SkillError(`${name} must be a whole number from 1 to ${maxLines}: ${value}`)
 		return { skill: 'read', args: { path, offset, limit } }
 	}
+	if (request.skill == 'browser')
+		try {
+			return { skill: 'browser', args: checkBrowserArgs(request.args) }
+		}
+		catch (error) {
+			throw error instanceof BrowserRefusal ? new SkillError(error.message) : error
+		}
 	throw new SkillError(`Unknown skill: ${(request as { skill: string }).skill}`)
 }
