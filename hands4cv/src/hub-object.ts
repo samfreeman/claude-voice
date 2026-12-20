@@ -13,7 +13,7 @@ interface Attachment {
 	lastMessageAt: number
 }
 
-const agentTypes = ['hello', 'step', 'result']
+const agentTypes = ['hello', 'step', 'progress', 'result']
 
 export class HubObject extends DurableObject<Env> {
 	private hub: Hub

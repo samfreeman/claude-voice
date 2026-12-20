@@ -12,5 +12,5 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["./**/*", "../src/paths.ts", "../src/skills.ts", "../src/browser-rules.ts", "../tests/machine.test.ts", "../tests/browser-agent.test.ts"]
+  "include": ["./**/*", "../src/paths.ts", "../src/skills.ts", "../src/browser-rules.ts", "../tests/machine.test.ts", "../tests/browser-agent.test.ts", "../tests/sandbox.test.ts"]
 }

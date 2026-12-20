@@ -57,7 +57,7 @@ describe('MCP endpoint', () => {
 		const tools = listed.result.tools as { name: string, annotations: { destructiveHint?: boolean, readOnlyHint?: boolean } }[]
 		expect(tools.map(t => t.name).sort()).toEqual([
 			'about', 'browser_click', 'browser_goto', 'browser_key', 'browser_read', 'browser_rules', 'browser_screenshot', 'browser_scroll',
-			'git', 'job', 'list', 'machines', 'read'
+			'git', 'job', 'list', 'machines', 'read', 'run'
 		])
 		for (const tool of tools) {
 			expect(tool.annotations.destructiveHint, tool.name).toBe(false)

@@ -1,7 +1,7 @@
 import { BrowserRefusal, checkKey, parseWebUrl } from './browser-rules.ts'
 import { checkPath } from './paths.ts'
 
-// The TSkills a machine can run. Each one is typed: no shell, no command line from voice.
+// The TSkills a machine can run. Each one is typed, with no shell, except run, which takes a command line and runs it in a sandbox.
 // Shared by the Worker (which checks a request before sending it) and the agent (which checks it again before running it).
 
 export const gitCommands = ['status', 'log', 'diff', 'pull'] as const
@@ -42,12 +42,27 @@ export interface BrowserArgs {
 	screenshot?: boolean
 }
 
+// run (Sam, 2026-12-20): any command, through bash, inside the sandbox on a Linux machine that has bubblewrap.
+// The sandbox sees only ~/source, ~/.claude and ~/Dropbox/Claude, with secrets hidden and no sudo (agent/sandbox.ts).
+export interface RunArgs {
+	command: string
+	// Where it starts, a ~ path. Default ~/source.
+	cwd?: string
+	// Stopped after this long. Default 600, at most 3600.
+	timeout_seconds?: number
+}
+
+export const maxCommandChars = 20_000
+export const defaultRunTimeout = 600
+export const maxRunTimeout = 3600
+
 export type JobRequest =
 	| { skill: 'about', args: Record<string, never> }
 	| { skill: 'git', args: GitArgs }
 	| { skill: 'list', args: ListArgs }
 	| { skill: 'read', args: ReadArgs }
 	| { skill: 'browser', args: BrowserArgs }
+	| { skill: 'run', args: RunArgs }
 
 export class SkillError extends Error {}
 
@@ -66,10 +81,14 @@ export function secretReason(segments: string[]) {
 	if (segments.includes('.git'))
 		return 'it is inside a .git folder, which can hold tokens'
 	const name = segments[segments.length - 1] ?? ''
-	return secretNames.some(p => p.test(name))
+	return secretName(name)
 		? `${name} is a secret file by its name`
 		: undefined
 }
+
+// run's sandbox hides these too, plus .dev.vars (wrangler's local secrets).
+export const secretName = (name: string) =>
+	name == '.dev.vars' || secretNames.some(p => p.test(name))
 
 const maxLines = 100_000
 
@@ -79,7 +98,9 @@ export const needs = (request: JobRequest) =>
 		? 'git'
 		: request.skill == 'browser'
 			? 'browser'
-			: undefined
+			: request.skill == 'run'
+				? 'sandbox'
+				: undefined
 
 const fraction = (name: string, value: unknown) => {
 	if (typeof value != 'number' || !Number.isFinite(value) || value < 0 || value > 1)
@@ -150,6 +171,17 @@ export function checkRequest(request: JobRequest): JobRequest {
 			if (value != null && (!Number.isInteger(value) || value < 1 || value > maxLines))
 				throw new SkillError(`${name} must be a whole number from 1 to ${maxLines}: ${value}`)
 		return { skill: 'read', args: { path, offset, limit } }
+	}
+	if (request.skill == 'run') {
+		const { command, timeout_seconds } = request.args
+		if (typeof command != 'string' || command.trim() == '')
+			throw new SkillError('run needs a command.')
+		if (command.length > maxCommandChars)
+			throw new SkillError(`The command is ${command.length} characters; run takes up to ${maxCommandChars}.`)
+		const timeout = timeout_seconds ?? defaultRunTimeout
+		if (!Number.isInteger(timeout) || timeout < 1 || timeout > maxRunTimeout)
+			throw new SkillError(`timeout_seconds must be a whole number from 1 to ${maxRunTimeout}: ${timeout_seconds}`)
+		return { skill: 'run', args: { command, cwd: checkPath(request.args.cwd ?? '~/source').path, timeout_seconds: timeout } }
 	}
 	if (request.skill == 'browser')
 		try {

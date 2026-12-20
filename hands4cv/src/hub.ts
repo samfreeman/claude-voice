@@ -86,6 +86,8 @@ export type HubMessage = { type: 'job', job: { id: string } & JobRequest, rules?
 export type AgentMessage =
 	| { type: 'hello', info: MachineInfo }
 	| { type: 'step', job: string, event: string, detail?: unknown }
+	// A running command's output so far, so job shows it before the command ends. Not kept as a step.
+	| { type: 'progress', job: string, result: Pick<JobResult, 'stdout' | 'stderr'> }
 	| { type: 'result', job: string, ok: boolean, result: JobResult }
 
 export class HubError extends Error {}
@@ -222,6 +224,12 @@ export class Hub {
 		if (message.type == 'step') {
 			job.status = 'running'
 			this.addStep(job, { at: this.now(), source: 'agent', event: message.event, detail: message.detail })
+			await this.save(job)
+			return
+		}
+		if (message.type == 'progress') {
+			job.status = 'running'
+			job.result = { stdout: String(message.result.stdout ?? ''), stderr: String(message.result.stderr ?? '') }
 			await this.save(job)
 			return
 		}

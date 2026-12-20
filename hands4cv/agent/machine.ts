@@ -2,10 +2,12 @@ import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir, hostname, platform, release } from 'node:os'
 import { delimiter, dirname, join, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defaultRules, type BrowserRules } from '../src/browser-rules.ts'
 import { checkPath } from '../src/paths.ts'
-import { checkRequest, gitArgv, secretReason, type JobRequest, type ReadArgs } from '../src/skills.ts'
+import { checkRequest, gitArgv, secretReason, type JobRequest, type ReadArgs, type RunArgs } from '../src/skills.ts'
 import { BrowserDriver, browserSetup } from './browser.ts'
+import { bwrapArgs, findBwrap, foundFor, type Found } from './sandbox.ts'
 
 export const agentVersion = '0.1.0'
 export const programs = ['git', 'node', 'npm', 'npx', 'claude']
@@ -92,7 +94,7 @@ export function machineInfo(roots: Record<string, string>) {
 		os: isWsl() ? `WSL on Windows (${release()})` : `${platform()} ${release()}`,
 		platform: platform(),
 		node: process.version,
-		programs: { ...findPrograms(), browser: hasBrowser() },
+		programs: { ...findPrograms(), browser: hasBrowser(), sandbox: hasSandbox() },
 		roots
 	}
 }
@@ -155,6 +157,109 @@ export function runProgram(program: string, argv: string[], cwd: string, report:
 			})
 		})
 	})
+}
+
+// run's sandbox needs Linux and bubblewrap. Windows never has it, so run never goes to the Windows agent.
+export const hasSandbox = () =>
+	platform() == 'linux' && findBwrap() != null
+
+// The agent's own folder (hands4cv), kept read-only inside the sandbox so a command can't change what the agent runs next.
+export const agentDir = () =>
+	dirname(dirname(fileURLToPath(import.meta.url)))
+
+export type Progress = (output: { stdout: string, stderr: string }) => void
+const progressMs = 5_000
+
+export interface RunOptions {
+	home?: string
+	agentDir?: string
+	bwrap?: string
+	found?: (root: string) => Found
+	spawnFn?: Spawn
+	progress?: Progress
+}
+
+// Runs one command in the sandbox. Output is capped to its last characters and sent as it comes, every few seconds;
+// at timeout_seconds the whole sandbox is stopped.
+export function runSandboxed(args: RunArgs, cwd: string, roots: Record<string, string>, report: Report, options: RunOptions = {}): Promise<Outcome> {
+	const bwrap = options.bwrap ?? findBwrap()
+	if (platform() != 'linux' || bwrap == null) {
+		report('refused', { reason: 'no sandbox on this machine' })
+		return Promise.resolve({ ok: false, result: { error: 'REFUSED on this machine: run needs bubblewrap (bwrap) on Linux, and this machine has none.' } })
+	}
+	const home = options.home ?? homedir()
+	const timeoutMs = (args.timeout_seconds ?? 600) * 1000
+	return findAll(roots, options.found).then(found => new Promise(resolve => {
+		const argv = bwrapArgs({ home, roots, agentDir: options.agentDir ?? agentDir(), cwd }, args.command, root => {
+			const hit = found.get(root)
+			if (hit == null)
+				throw new Error(`no scan of ${root}`)
+			return hit
+		})
+		const started = Date.now()
+		report('started', { command: args.command, cwd: args.cwd, timeout_seconds: args.timeout_seconds })
+		let stdout = ''
+		let stderr = ''
+		let timedOut = false
+		let changed = false
+		const child = (options.spawnFn ?? spawn)(bwrap, argv, { shell: false, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH ?? '' } })
+		const timer = setTimeout(() => {
+			timedOut = true
+			child.kill('SIGKILL')
+		}, timeoutMs)
+		const ticker = setInterval(() => {
+			if (changed && options.progress != null)
+				options.progress({ stdout, stderr })
+			changed = false
+		}, progressMs)
+		child.stdout?.on('data', chunk => {
+			stdout = keepTail(stdout + chunk)
+			changed = true
+		})
+		child.stderr?.on('data', chunk => {
+			stderr = keepTail(stderr + chunk)
+			changed = true
+		})
+		let settled = false
+		const stop = () => {
+			clearTimeout(timer)
+			clearInterval(ticker)
+		}
+		child.on('error', error => {
+			stop()
+			if (settled)
+				return
+			settled = true
+			report('could not start', { error: error.message })
+			resolve({ ok: false, result: { error: `Couldn't start the sandbox: ${error.message}` } })
+		})
+		child.on('close', code => {
+			stop()
+			if (settled)
+				return
+			settled = true
+			const ms = Date.now() - started
+			report('exited', { exit_code: code, ms, timed_out: timedOut })
+			resolve({
+				ok: code == 0 && !timedOut,
+				result: {
+					exit_code: code ?? undefined,
+					stdout,
+					stderr,
+					...(timedOut ? { error: `Stopped after ${args.timeout_seconds} seconds (timeout_seconds).` } : {})
+				}
+			})
+		})
+	}))
+}
+
+// Every root's secrets and repos, from its last scan (agent/sandbox.ts). A root with no scan isn't run against: fail closed.
+async function findAll(roots: Record<string, string>, found?: (root: string) => Found) {
+	const all = new Map<string, Found>()
+	for (const real of Object.values(roots))
+		if (existsSync(real))
+			all.set(real, found == null ? await foundFor(real) : found(real))
+	return all
 }
 
 const maxEntries = 1000
@@ -235,7 +340,7 @@ export function readText(file: string, args: Pick<ReadArgs, 'offset' | 'limit'>,
 }
 
 // The agent checks every request again before running it: the Worker's check is not trusted on its own.
-export async function runSkill(request: JobRequest, roots: Record<string, string>, report: Report, spawnFn: Spawn = spawn, rules: BrowserRules = defaultRules): Promise<Outcome> {
+export async function runSkill(request: JobRequest, roots: Record<string, string>, report: Report, spawnFn: Spawn = spawn, rules: BrowserRules = defaultRules, progress?: Progress): Promise<Outcome> {
 	if (request.skill == 'browser') {
 		const browser = browserDriver()
 		if (browser == null) {
@@ -257,6 +362,11 @@ export async function runSkill(request: JobRequest, roots: Record<string, string
 			path = resolvePath(checked.args.repo, roots)
 		if (checked.skill == 'list' || checked.skill == 'read')
 			path = resolvePath(checked.args.path, roots)
+		if (checked.skill == 'run') {
+			path = resolvePath(checked.args.cwd!, roots)
+			if (!statSync(path).isDirectory())
+				throw new Error(`cwd must be a folder: ${checked.args.cwd}`)
+		}
 	}
 	catch (error) {
 		return refused(error)
@@ -266,6 +376,8 @@ export async function runSkill(request: JobRequest, roots: Record<string, string
 		return { ok: true, result: { data: machineInfo(roots) } }
 	if (checked.skill == 'git')
 		return runProgram('git', gitArgv(checked.args), path, report, spawnFn)
+	if (checked.skill == 'run')
+		return runSandboxed(checked.args, path, roots, report, { spawnFn, progress })
 	if (checked.skill == 'browser')
 		return refused(new Error('a browser job reached the file skills'))
 	try {

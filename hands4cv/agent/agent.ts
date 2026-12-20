@@ -4,7 +4,8 @@ import { homedir, hostname, platform } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { BrowserRules } from '../src/browser-rules.ts'
 import type { JobRequest } from '../src/skills.ts'
-import { findDropbox, machineInfo, machineRoots, runSkill } from './machine.ts'
+import { findDropbox, hasSandbox, machineInfo, machineRoots, runSkill } from './machine.ts'
+import { foundFor } from './sandbox.ts'
 
 // The agent on one of Sam's machines. `node agent.ts enroll` once, then `node agent.ts` keeps a connection open to the hub
 // and runs the jobs it sends. Every step goes to the hub and to this machine's log in the root of Sam's Dropbox.
@@ -64,6 +65,11 @@ function run() {
 	const config = readConfig()
 	const dropbox = findDropbox()
 	const roots = machineRoots(dropbox)
+	// run's first command would otherwise wait for the secret scan of Dropbox, which is slow through WSL.
+	if (hasSandbox())
+		for (const real of Object.values(roots))
+			if (existsSync(real))
+				void foundFor(real)
 	const logPath = join(dropbox, `vorhand-log-${config.name}.jsonl`)
 	const log = (entry: Record<string, unknown>) => {
 		try {
@@ -110,7 +116,9 @@ function run() {
 			}
 			report('received', { skill: request.skill, args: request.args })
 			try {
-				const outcome = await runSkill(request as JobRequest, roots, report, undefined, message.rules)
+				const progress = (result: { stdout: string, stderr: string }) =>
+					send({ type: 'progress', job: id, result })
+				const outcome = await runSkill(request as JobRequest, roots, report, undefined, message.rules, progress)
 				log({ job: id, event: outcome.ok ? 'done' : 'failed', exit_code: outcome.result.exit_code, error: outcome.result.error })
 				send({ type: 'result', job: id, ...outcome })
 			}
