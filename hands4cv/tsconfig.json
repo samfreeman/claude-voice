@@ -11,5 +11,5 @@
     "allowImportingTsExtensions": true
   },
   "include": ["src/**/*", "tests/**/*"],
-  "exclude": ["tests/machine.test.ts"]
+  "exclude": ["tests/machine.test.ts", "tests/browser-agent.test.ts"]
 }

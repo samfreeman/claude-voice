@@ -119,6 +119,40 @@ describe('hub', () => {
 		expect((await hub.machines())[0]).toMatchObject({ name: 'sams-yoga', live: false })
 	})
 
+	it('sends a browser job only to a machine with a browser, with the rules attached', async () => {
+		const { hub, sent, connect } = setup()
+		await connect('samsyogabook', { git: true })
+		await connect('samsyogabook-win', { browser: true })
+		const pending = hub.dispatch({ skill: 'browser', args: { action: 'goto', url: 'https://www.youtube.com/watch?v=abc' } }, { waitMs: 1000 })
+		await new Promise(resolve => setTimeout(resolve, 0))
+		expect(sent[0].to).toBe('samsyogabook-win')
+		expect(sent[0].message.rules?.sites[0]).toMatchObject({ domain: 'youtube.com', click: true })
+		await hub.receive('samsyogabook-win', { type: 'result', job: 'job-1', ok: true, result: { data: { url: 'https://www.youtube.com/watch?v=abc' }, image: { data: 'AAAA', mimeType: 'image/jpeg' } } })
+		const job = await pending
+		expect(job.result?.image).toEqual({ data: 'AAAA', mimeType: 'image/jpeg' })
+		expect((await hub.job('job-1'))?.result).toMatchObject({ has_image: true })
+		expect((await hub.job('job-1'))?.result?.image).toBeUndefined()
+		expect(await hub.image('job-1')).toEqual({ data: 'AAAA', mimeType: 'image/jpeg' })
+	})
+
+	it('refuses an address with a key its domain doesn\'t allow, with a link for Sam, and sends nothing', async () => {
+		const { hub, sent, connect } = setup()
+		await connect('samsyogabook-win', { browser: true })
+		await expect(hub.dispatch({ skill: 'browser', args: { action: 'goto', url: 'https://www.google.com/search?q=x' } }, { waitMs: 10 }))
+			.rejects.toThrow(/q.*send him this link: https:\/\/hands-mcp\.samfreeman55\.workers\.dev\/browser\?ask=google\.com&want=keys&keys=q/)
+		expect(sent).toHaveLength(0)
+	})
+
+	it('follows the rules Sam saved, and links a refusal from the machine to his settings page', async () => {
+		const { hub, connect } = setup()
+		await connect('samsyogabook-win', { browser: true })
+		await hub.saveBrowserRules({ sites: [{ domain: 'google.com', click: false, keys: ['q'] }] })
+		const pending = hub.dispatch({ skill: 'browser', args: { action: 'goto', url: 'https://www.google.com/search?q=x' } }, { waitMs: 1000 })
+		await new Promise(resolve => setTimeout(resolve, 0))
+		await hub.receive('samsyogabook-win', { type: 'result', job: 'job-1', ok: false, result: { error: 'REFUSED', ask: { domain: 'unity.com', want: 'click' } } })
+		expect((await pending).result?.ask_sam).toBe('https://hands-mcp.samfreeman55.workers.dev/browser?ask=unity.com&want=click')
+	})
+
 	it('lists machines in Sam\'s order', async () => {
 		const { hub, connect } = setup(['samsyogabook', 'sams-yoga'])
 		await connect('aaa', {})

@@ -1,8 +1,9 @@
 import { McpServer, type CallToolResult, type ToolAnnotations } from '@modelcontextprotocol/server'
 import * as z from 'zod'
-import type { Job } from './hub.ts'
+import { pressableKeys, type BrowserRules } from './browser-rules.ts'
+import type { Image, Job } from './hub.ts'
 import { roots } from './paths.ts'
-import { gitCommands, type JobRequest } from './skills.ts'
+import { gitCommands, type BrowserArgs, type JobRequest } from './skills.ts'
 
 export const serverVersion = '0.1.0'
 
@@ -11,6 +12,8 @@ export interface HubApi {
 	dispatch(request: JobRequest, options: { machine?: string, waitMs: number }): Promise<Job>
 	job(id: string): Promise<Job | undefined>
 	recentJobs(limit: number): Promise<Job[]>
+	image(jobId: string): Promise<Image | undefined>
+	browserRules(): Promise<BrowserRules>
 }
 
 const instructions = `Tools that run typed skills on Sam's own machines. Use them when a job needs a machine: listing folders and reading files on it, running git, and later npm and Claude Code.
@@ -20,6 +23,8 @@ machines lists Sam's machines, which are live, and what each can run. Every othe
 There is no shell and no command line. Each skill takes typed parameters, and paths start with a tilde and sit inside ${roots.join(', ')}. A request outside that is refused and logged, never worked around.
 
 A tool waits up to wait_seconds (default 20) for the job. If it is still running then, the result says so with its job_id: call job with it to check on it. job also returns every step the machine logged, for answering Sam's questions about what happened. Don't recite the steps to Sam unless he asks.
+
+The browser tools drive a Chromium browser profile kept for Claude on whichever of Sam's machines is live. Sam's rules: Claude can read any site. Claude never types text and never fills in forms. Clicking and keys work only on sites Sam has allowed, judged by the frame clicked, not the page around it. Every domain allows only the query string keys Sam has set for it; a new domain allows none. When a tool refuses because Sam hasn't decided about a site, its result has an ask_sam link: give Sam that link in plain words (what page, what you want to do), and try again once he has answered. Never try to get around a refusal another way. browser_rules shows the rules as they stand.
 
 Failures are reported plainly and never retried or worked around.`
 
@@ -42,6 +47,7 @@ const iso = (time?: number) =>
 
 export function summary(job: Job) {
 	const running = job.status == 'sent' || job.status == 'running'
+	const { image: _image, ...result } = job.result ?? {}
 	return {
 		job_id: job.id,
 		machine: job.machine,
@@ -50,9 +56,18 @@ export function summary(job: Job) {
 		status: job.status,
 		requested_at: iso(job.requestedAt),
 		finished_at: iso(job.finishedAt),
-		...(job.result ?? {}),
+		...result,
 		...(running ? { note: 'Still running. Call job with this job_id to check on it.' } : {})
 	}
+}
+
+// A job's summary as text, with its screenshot as an image after it when there is one.
+async function withImage(hub: HubApi, job: Job): Promise<CallToolResult> {
+	const image = job.result?.image ?? (job.result?.has_image ? await hub.image(job.id) : undefined)
+	const result = json(summary(job))
+	if (image != null)
+		result.content.push({ type: 'image', data: image.data, mimeType: image.mimeType })
+	return result
 }
 
 type Run<S extends z.ZodObject> = (args: z.infer<S>) => Promise<CallToolResult>
@@ -155,8 +170,68 @@ export function buildServer(hub: HubApi) {
 			const job = await hub.job(args.job_id)
 			if (job == null)
 				throw new Error(`No job ${args.job_id}.`)
-			return json({ ...summary(job), steps: job.steps.map(s => ({ ...s, at: iso(s.at) })) })
+			const result = await withImage(hub, job)
+			result.content[0] = { type: 'text', text: JSON.stringify({ ...summary(job), steps: job.steps.map(s => ({ ...s, at: iso(s.at) })) }, null, 2) }
+			return result
 		})
+
+	const browse = async (args: BrowserArgs, wanted: string | undefined, wait: number | undefined) =>
+		withImage(hub, await hub.dispatch({ skill: 'browser', args }, { machine: wanted, waitMs: waitMs(wait) }))
+	const screenshot = z.boolean().optional().describe('Return a screenshot afterwards. Default true.')
+	const where = 'Coordinates are fractions of the view from 0 to 1, from the top left, as seen in the last screenshot.'
+
+	register(
+		server,
+		'browser_goto',
+		'Open a web address in the browser and return a screenshot. Any site can be read. The address may carry only the query string keys its domain allows; '
+		+ 'a new domain allows none. Never addresses on Sam\'s own network or machines, and only http and https.',
+		z.object({ url: z.string().min(1).describe('The full address, starting with https:// or http://.'), screenshot, machine, wait_seconds: waitSeconds }),
+		async args => browse({ action: 'goto', url: args.url, screenshot: args.screenshot }, args.machine, args.wait_seconds))
+
+	register(
+		server,
+		'browser_screenshot',
+		'A screenshot of the page the browser is on now.',
+		z.object({ machine, wait_seconds: waitSeconds }),
+		async args => browse({ action: 'screenshot' }, args.machine, args.wait_seconds))
+
+	register(
+		server,
+		'browser_read',
+		'The page\'s title, address and visible text, up to about 100,000 characters. Text inside frames from other sites isn\'t included.',
+		z.object({ machine, wait_seconds: waitSeconds }),
+		async args => browse({ action: 'read' }, args.machine, args.wait_seconds))
+
+	register(
+		server,
+		'browser_click',
+		`Click a point on the page, then return a screenshot. ${where} Only on sites Sam allows clicking, judged by the frame under the point. `
+		+ 'Where the click leads is checked too: its address may carry only the keys that site allows. Clicking never types text.',
+		z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), screenshot, machine, wait_seconds: waitSeconds }),
+		async args => browse({ action: 'click', x: args.x, y: args.y, screenshot: args.screenshot }, args.machine, args.wait_seconds))
+
+	register(
+		server,
+		'browser_scroll',
+		'Scroll the page by a number of screens (negative scrolls up), then return a screenshot. Works on any site.',
+		z.object({ screens: z.number().min(-20).max(20).optional().describe('How far. Default 1.'), screenshot, machine, wait_seconds: waitSeconds }),
+		async args => browse({ action: 'scroll', screens: args.screens, screenshot: args.screenshot }, args.machine, args.wait_seconds))
+
+	register(
+		server,
+		'browser_key',
+		`Press one key, then return a screenshot. Only ${pressableKeys.join(', ')}, which never type text, and only on sites Sam allows clicking. `
+		+ 'Refused while a text box has focus, except Tab and Escape.',
+		z.object({ key: z.enum(pressableKeys), screenshot, machine, wait_seconds: waitSeconds }),
+		async args => browse({ action: 'key', key: args.key, screenshot: args.screenshot }, args.machine, args.wait_seconds))
+
+	register(
+		server,
+		'browser_rules',
+		'Sam\'s browser rules as they stand: for each domain he has set, whether Claude may click there and which query string keys it may use. '
+		+ 'Only Sam changes them, on his settings page.',
+		z.object({}),
+		async () => json({ rules: (await hub.browserRules()).sites, default: 'Any other domain: read only, no query string keys.' }))
 
 	return server
 }

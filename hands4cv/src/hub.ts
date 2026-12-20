@@ -1,3 +1,4 @@
+import { BrowserRefusal, checkGoto, defaultRules, type Ask, type BrowserRules } from './browser-rules.ts'
 import { checkRequest, needs, type JobRequest } from './skills.ts'
 
 // The hub: which machines are enrolled and connected, the jobs sent to them, and every step of each job.
@@ -37,6 +38,17 @@ export interface JobResult {
 	stderr?: string
 	error?: string
 	data?: unknown
+	// A browser screenshot. Kept under its own key, not in the job, so listing jobs stays small.
+	image?: Image
+	has_image?: boolean
+	// What a browser refusal needs Sam to decide, and the link to his settings page for it.
+	ask?: Ask
+	ask_sam?: string
+}
+
+export interface Image {
+	data: string
+	mimeType: string
 }
 
 export interface Job {
@@ -68,7 +80,8 @@ export interface Wire {
 	links(): Link[]
 }
 
-export type HubMessage = { type: 'job', job: { id: string } & JobRequest }
+// A browser job carries the rules, so the machine checks the page it really sees against the same rules the hub holds.
+export type HubMessage = { type: 'job', job: { id: string } & JobRequest, rules?: BrowserRules }
 
 export type AgentMessage =
 	| { type: 'hello', info: MachineInfo }
@@ -81,11 +94,29 @@ export interface HubOptions {
 	priority?: string[]
 	now?: () => number
 	newId?: () => string
+	// Where Sam's browser settings page is, for the links in refusals.
+	publicUrl?: string
+}
+
+// The link that opens Sam's settings page on the question a refusal raised.
+export function askUrl(publicUrl: string, ask: Ask) {
+	const url = new URL('/browser', publicUrl)
+	url.searchParams.set('ask', ask.domain)
+	url.searchParams.set('want', ask.want)
+	if (ask.keys != null && ask.keys.length > 0)
+		url.searchParams.set('keys', ask.keys.join(','))
+	if (ask.page != null)
+		url.searchParams.set('page', ask.page)
+	if (ask.frame != null)
+		url.searchParams.set('frame', ask.frame)
+	return url.toString()
 }
 
 // A connected agent pings every 20 seconds; one not heard from in 75 isn't counted as live.
 export const liveWindowMs = 75_000
 const maxSteps = 500
+// Durable Object storage takes values up to 2 MB; a screenshot's base64 must fit with room to spare.
+const maxImageChars = 1_800_000
 const finished: JobStatus[] = ['refused', 'done', 'failed', 'lost']
 
 export async function sha256(text: string) {
@@ -116,11 +147,27 @@ export class Hub {
 	private priority: string[]
 	private now: () => number
 	private newId: () => string
+	private publicUrl: string
 
 	constructor(private storage: HubStorage, private wire: Wire, options: HubOptions = {}) {
 		this.priority = (options.priority ?? []).map(p => p.trim().toLowerCase()).filter(p => p != '')
 		this.now = options.now ?? Date.now
 		this.newId = options.newId ?? randomId
+		this.publicUrl = options.publicUrl ?? 'https://hands-mcp.samfreeman55.workers.dev'
+	}
+
+	async browserRules(): Promise<BrowserRules> {
+		return await this.storage.get<BrowserRules>('browser:rules') ?? defaultRules
+	}
+
+	// Only Sam's settings page calls this. No MCP tool does.
+	async saveBrowserRules(rules: BrowserRules) {
+		await this.storage.put<BrowserRules>('browser:rules', rules)
+		await this.event('browser rules changed', 'hub')
+	}
+
+	async image(jobId: string) {
+		return this.storage.get<Image>(`image:${jobId}`)
 	}
 
 	async enroll(name: string, secretHash: string) {
@@ -210,24 +257,32 @@ export class Hub {
 		this.addStep(job, { at: this.now(), source: 'hub', event: 'requested', detail: { skill: request.skill, args: request.args, machine: options.machine } })
 		let checked: JobRequest
 		let link: Link
+		let rules: BrowserRules | undefined
 		try {
 			checked = checkRequest(request)
 			job.args = checked.args
+			if (checked.skill == 'browser') {
+				rules = await this.browserRules()
+				if (checked.args.action == 'goto')
+					checkGoto(rules, checked.args.url!)
+			}
 			link = await this.pick(checked, options.machine)
 		}
 		catch (error) {
+			const ask = error instanceof BrowserRefusal ? error.ask : undefined
+			const askLink = ask == null ? undefined : askUrl(this.publicUrl, ask)
 			job.status = 'refused'
 			job.finishedAt = this.now()
-			job.result = { error: message(error) }
+			job.result = { error: message(error), ...(ask == null ? {} : { ask, ask_sam: askLink }) }
 			this.addStep(job, { at: this.now(), source: 'hub', event: 'refused', detail: message(error) })
 			await this.save(job)
-			throw new HubError(`REFUSED (job ${job.id}): ${message(error)}`)
+			throw new HubError(`REFUSED (job ${job.id}): ${message(error)}${askLink == null ? '' : ` To ask Sam, send him this link: ${askLink}`}`)
 		}
 		job.machine = link.name
 		this.addStep(job, { at: this.now(), source: 'hub', event: 'sent', detail: { machine: link.name } })
 		await this.save(job)
 		const done = new Promise<Job>(resolve => this.waiters.set(job.id, resolve))
-		link.send({ type: 'job', job: { id: job.id, ...checked } })
+		link.send({ type: 'job', job: { id: job.id, ...checked }, ...(rules == null ? {} : { rules }) })
 		let timer: ReturnType<typeof setTimeout> | undefined
 		const waited = await Promise.race([
 			done,
@@ -298,12 +353,20 @@ export class Hub {
 	}
 
 	private async finish(job: Job, status: JobStatus, result: JobResult, source: 'hub' | 'agent') {
+		const { image, ...rest } = result
+		const kept: JobResult = { ...rest }
+		if (image != null && typeof image.data == 'string' && image.data.length <= maxImageChars) {
+			await this.storage.put<Image>(`image:${job.id}`, { data: image.data, mimeType: image.mimeType })
+			kept.has_image = true
+		}
+		if (kept.ask != null)
+			kept.ask_sam = askUrl(this.publicUrl, kept.ask)
 		job.status = status
 		job.finishedAt = this.now()
-		job.result = result
+		job.result = kept
 		this.addStep(job, { at: this.now(), source, event: status, detail: { exit_code: result.exit_code, error: result.error } })
 		await this.save(job)
-		this.waiters.get(job.id)?.(job)
+		this.waiters.get(job.id)?.({ ...job, result: kept.has_image ? { ...kept, image } : kept })
 	}
 
 	private async save(job: Job) {

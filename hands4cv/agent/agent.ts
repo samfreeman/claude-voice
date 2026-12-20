@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir, hostname } from 'node:os'
+import { homedir, hostname, platform } from 'node:os'
 import { dirname, join } from 'node:path'
+import type { BrowserRules } from '../src/browser-rules.ts'
 import type { JobRequest } from '../src/skills.ts'
 import { findDropbox, machineInfo, machineRoots, runSkill } from './machine.ts'
 
@@ -18,8 +19,11 @@ const configPath = process.env.VORHAND_CONFIG ?? join(homedir(), '.config', 'vor
 const defaultUrl = 'https://hands-mcp.samfreeman55.workers.dev'
 const pingMs = 20_000
 
-const machineName = () =>
-	hostname().toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+/, '').slice(0, 63)
+// On Windows the agent runs next to the browser, beside the WSL agent on the same computer, so its name says which side it is.
+const machineName = () => {
+	const base = hostname().toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+/, '').slice(0, 59)
+	return platform() == 'win32' ? `${base}-win` : base
+}
 
 const sha256 = (text: string) =>
 	createHash('sha256').update(text).digest('hex')
@@ -90,7 +94,7 @@ function run() {
 		socket.addEventListener('message', async event => {
 			if (typeof event.data != 'string' || event.data == 'pong')
 				return
-			let message: { type: string, job: { id: string } & JobRequest }
+			let message: { type: string, job: { id: string } & JobRequest, rules?: BrowserRules }
 			try {
 				message = JSON.parse(event.data)
 			}
@@ -106,7 +110,7 @@ function run() {
 			}
 			report('received', { skill: request.skill, args: request.args })
 			try {
-				const outcome = await runSkill(request as JobRequest, roots, report)
+				const outcome = await runSkill(request as JobRequest, roots, report, undefined, message.rules)
 				log({ job: id, event: outcome.ok ? 'done' : 'failed', exit_code: outcome.result.exit_code, error: outcome.result.error })
 				send({ type: 'result', job: id, ...outcome })
 			}
