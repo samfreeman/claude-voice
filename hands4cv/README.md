@@ -18,6 +18,7 @@ voice ──MCP──▶ Worker ──▶ Durable Object "hub" ◀──WebSocke
 | `list` | not destructive | One level of a folder: name, folder/file/link, size, modified time. Links shown, not followed. Up to 1000 entries |
 | `read` | not destructive | One text file, up to about 200,000 characters at a time, with `offset` and `limit` in lines. Refuses secrets (below), binary files and files over 5 MB |
 | `git` | not destructive | One git command in a repo: `status`, `log`, `diff`, or `pull` (fast-forward only) |
+| `run` | not destructive | Any command through bash, in the sandbox on a Linux machine with bubblewrap (below); output and exit code, or the output so far and a `job_id` |
 | `job` | not destructive | A job's status, result and every logged step; without `job_id`, the recent jobs |
 | `browser_goto` | not destructive | Open an address in Claude's browser; returns a screenshot |
 | `browser_screenshot` | not destructive | The page as it is now |
@@ -33,12 +34,30 @@ Every tool but `machines` and `job` takes an optional `machine`. Without one, th
 
 ## The gate
 
-- **No shell.** A skill takes typed parameters and the agent runs a fixed program with a fixed argument list (`spawn`, `shell: false`). `pull` is `git pull --ff-only`: a repo with local commits or a split history stops and says so, and nothing is merged.
+- **No shell, except run in its sandbox.** Every other skill takes typed parameters and the agent runs a fixed program with a fixed argument list (`spawn`, `shell: false`). `pull` is `git pull --ff-only`: a repo with local commits or a split history stops and says so, and nothing is merged.
 - **Three roots.** Paths start with a tilde and sit inside `~/Dropbox/Claude`, `~/source` or `~/.claude` ([src/paths.ts](src/paths.ts)). The Worker checks a request before sending it, and the agent checks it again before running it, resolving links, so a symlink out of a root is refused too.
 - **read never opens a secret** (Sam, 2026-12-11). It refuses any file git ignores (`git check-ignore` on the machine, so `.env` files in every repo are covered), anything inside `.git`, and secret names wherever they are: `.credentials.json`, `.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`. Names are checked by the Worker on the path asked for, and by the agent on the real path after links are followed. `list` still shows the names. If git can't run, read refuses rather than skip the check.
 - **Every step logged, by two writers, neither of them voice.** The hub records each request, the check, the machine it went to, and each step the agent reports. The agent writes each step to `vorhand-log-<machine>.jsonl` in the root of Sam's Dropbox. That's one file per machine, because two machines appending to one Dropbox file make conflicted copies. Voice reads the steps through `job`; db4cv can't reach the root, so voice can't change the log.
 - **Who can call it.** Sign-in goes through Dropbox with the same app as db4cv, and only `ALLOWED_ACCOUNT_ID` gets in. Nothing from Dropbox is kept.
 - **Who can connect as a machine.** A machine enrolls once with `ENROLL_KEY` and gets its own secret. The hub keeps only the secret's SHA-256. Re-enrolling a name replaces its secret.
+
+## run and its sandbox
+
+`run` takes any command, as typed in a terminal (Sam, 2026-12-20: parity with Vercel for CV's run, in a locked-down sandbox). It goes only to a Linux machine whose agent finds `bwrap` (bubblewrap): `programs.sandbox` in `machines`. Windows never has it. Each command runs in a fresh bubblewrap sandbox ([agent/sandbox.ts](agent/sandbox.ts)) that sees:
+
+- the system read-only (`/usr`, `/etc`, the links into `/usr`), its own `/proc`, `/dev` and an empty `/tmp`, and the network
+- an empty home, gone when the command ends, plus `~/.gitconfig` and Playwright's browsers read-only, and an npm cache of its own (`~/.cache/vorhand-npm`)
+- `~/source`, `~/.claude` and `~/Dropbox/Claude`, writable, at their `~` paths and their real ones
+
+Nothing else: not the rest of home (`~/.ssh`, `~/.config`, the agent's own secret), not the rest of Dropbox (the enroll key), not Windows (`/mnt/c` holds only the empty path to `Dropbox/Claude`). Inside the three folders:
+
+- **Hidden:** `~/.claude/.credentials.json`, `~/.claude/backups`, and every file with a secret name (as for `read`, plus `.dev.vars`): they can't be opened or changed. The agent finds them by scanning each folder in the background, at most a minute old; only its first run waits for a scan.
+- **Read-only**, because they make code run later as Sam outside the sandbox: `~/.claude` `settings.json`, `settings.local.json`, `hooks/`, `.mcp.json`, `plugins/` and `mcp-servers/`; every repo's `.git/hooks` and `.git/config`; and the agent's own folder. `CLAUDE.md`, `commands/`, `skills/` and `agents/` stay writable (Sam, 2026-12-20).
+- **Not locked:** `package.json` scripts. Locking them would stop normal work (Sam knows, 2026-12-20).
+
+No sudo: bubblewrap stops any gain in privileges. `git push` has no credentials. `timeout_seconds` (default 600, at most 3600) stops the whole sandbox. Output keeps the last 60,000 characters of each stream, and while a command runs the agent sends its output so far every 5 seconds, so `job` shows it.
+
+The machine needs bubblewrap once: `sudo apt install bubblewrap`.
 
 ## The browser
 

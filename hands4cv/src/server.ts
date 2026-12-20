@@ -3,7 +3,7 @@ import * as z from 'zod'
 import { pressableKeys, type BrowserRules } from './browser-rules.ts'
 import type { Image, Job } from './hub.ts'
 import { roots } from './paths.ts'
-import { gitCommands, type BrowserArgs, type JobRequest } from './skills.ts'
+import { defaultRunTimeout, gitCommands, maxCommandChars, maxRunTimeout, type BrowserArgs, type JobRequest } from './skills.ts'
 
 export const serverVersion = '0.1.0'
 
@@ -16,11 +16,13 @@ export interface HubApi {
 	browserRules(): Promise<BrowserRules>
 }
 
-const instructions = `Tools that run typed skills on Sam's own machines. Use them when a job needs a machine: listing folders and reading files on it, running git, and later npm and Claude Code.
+const instructions = `Tools that run skills on Sam's own machines. Use them when a job needs a machine: listing folders and reading files on it, running git, and running any command with run.
 
 machines lists Sam's machines, which are live, and what each can run. Every other tool takes an optional machine; without one, the first live machine that can do the job does it, in Sam's order of preference. Every result names the machine that did the work.
 
-There is no shell and no command line. Each skill takes typed parameters, and paths start with a tilde and sit inside ${roots.join(', ')}. A request outside that is refused and logged, never worked around.
+Paths start with a tilde and sit inside ${roots.join(', ')}. A request outside that is refused and logged, never worked around.
+
+run runs any command through bash, like a terminal, inside a sandbox on a Linux machine (Sam, 2026-12-20). The sandbox sees only ${roots.join(', ')}, writable, and the system read-only: nothing else on the machine and nothing on Windows. Secrets can't be opened or changed (Claude Code's sign-in, .env files, .dev.vars, keys); opening one says permission denied. Claude Code's settings, hooks, .mcp.json, plugins and MCP servers, every repo's .git/hooks and .git/config, and the Hands agent's own code are read-only. There is no sudo, and git push has no credentials. The home folder starts empty for each command and is gone after it. When something fails because of these limits, say so plainly; don't try to get around them.
 
 A tool waits up to wait_seconds (default 20) for the job. If it is still running then, the result says so with its job_id: call job with it to check on it. job also returns every step the machine logged, for answering Sam's questions about what happened. Don't recite the steps to Sam unless he asks.
 
@@ -154,6 +156,25 @@ export function buildServer(hub: HubApi) {
 		async args => {
 			const { machine: wanted, wait_seconds, ...readArgs } = args
 			return json(summary(await hub.dispatch({ skill: 'read', args: readArgs }, { machine: wanted, waitMs: waitMs(wait_seconds) })))
+		})
+
+	register(
+		server,
+		'run',
+		'Run any command through bash in the sandbox on a Linux machine, and return its output and exit code. '
+		+ 'The sandbox sees only ~/source, ~/.claude and ~/Dropbox/Claude, with secrets hidden, settings and hooks read-only, and no sudo. '
+		+ 'If the command is still running after wait_seconds, the result has its job_id and the output so far: call job with it to follow it. '
+		+ 'Output keeps the last 60,000 characters of each stream.',
+		z.object({
+			command: z.string().min(1).max(maxCommandChars).describe('The command, as typed in a terminal, such as npm test or node tools/check.js && npx playwright test.'),
+			cwd: z.string().min(1).optional().describe('Where it starts, a ~ path such as ~/Dropbox/Claude/TGW/proto. Default ~/source.'),
+			timeout_seconds: z.number().int().min(1).max(maxRunTimeout).optional().describe(`Stopped after this long. Default ${defaultRunTimeout}.`),
+			machine,
+			wait_seconds: waitSeconds
+		}),
+		async args => {
+			const { machine: wanted, wait_seconds, ...runArgs } = args
+			return json(summary(await hub.dispatch({ skill: 'run', args: runArgs }, { machine: wanted, waitMs: waitMs(wait_seconds) })))
 		})
 
 	register(

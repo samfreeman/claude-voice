@@ -99,6 +99,27 @@ describe('hub', () => {
 		expect(await hub.job('job-1')).toMatchObject({ status: 'failed', result: { exit_code: 128 } })
 	})
 
+	it('sends run only to a machine with the sandbox, and shows its output while it runs', async () => {
+		const { hub, sent, connect } = setup()
+		await connect('samsyogabook-win', { git: true, browser: true })
+		await connect('sams-yoga', { git: true, sandbox: true })
+		const job = await hub.dispatch({ skill: 'run', args: { command: 'npm test' } }, { waitMs: 5 })
+		expect(sent[0].to).toBe('sams-yoga')
+		expect(sent[0].message.job).toMatchObject({ skill: 'run', args: { command: 'npm test', cwd: '~/source', timeout_seconds: 600 } })
+		expect(job.status).toBe('sent')
+		await hub.receive('sams-yoga', { type: 'progress', job: 'job-1', result: { stdout: '3 passed', stderr: '' } })
+		expect(await hub.job('job-1')).toMatchObject({ status: 'running', result: { stdout: '3 passed' } })
+		expect((await hub.job('job-1'))?.steps.map(s => s.event)).toEqual(['requested', 'sent'])
+		await hub.receive('sams-yoga', { type: 'result', job: 'job-1', ok: true, result: { exit_code: 0, stdout: '4 passed', stderr: '' } })
+		expect(await hub.job('job-1')).toMatchObject({ status: 'done', result: { exit_code: 0, stdout: '4 passed' } })
+	})
+
+	it('refuses run when no live machine has the sandbox', async () => {
+		const { hub, connect } = setup()
+		await connect('samsyogabook-win', { git: true, browser: true })
+		await expect(hub.dispatch({ skill: 'run', args: { command: 'ls' } }, { waitMs: 5 })).rejects.toThrow(/no connected machine has sandbox/)
+	})
+
 	it('marks a machine\'s unfinished jobs lost when it disconnects', async () => {
 		const { hub, links, connect } = setup()
 		await connect('sams-yoga', { git: true })
